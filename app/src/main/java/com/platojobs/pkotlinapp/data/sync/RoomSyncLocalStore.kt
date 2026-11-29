@@ -2,6 +2,8 @@ package com.platojobs.pkotlinapp.data.sync
 
 import com.platojobs.pkotlinapp.data.local.DeviceDao
 import com.platojobs.pkotlinapp.data.local.DeviceEntity
+import com.platojobs.pkotlinapp.data.local.HouseholdDao
+import com.platojobs.pkotlinapp.data.local.RoomDao
 import com.platojobs.pkotlinapp.domain.model.PLATFORM_ANDROID
 import com.platojobs.pkotlinapp.domain.model.SyncState
 import com.platojobs.pkotlinapp.domain.model.normalizeExternalId
@@ -11,6 +13,9 @@ import com.platojobs.pkotlinapp.domain.sync.SyncRecord
 /** Room 适配：mac 作为本地主键，externalId 作为跨端唯一键。 */
 class RoomSyncLocalStore(
     private val dao: DeviceDao,
+    /** 用于把增量快照里的 remote 家庭/房间 id 解析成本地 id；缺省时只保留本地归属（旧行为）。 */
+    private val householdDao: HouseholdDao? = null,
+    private val roomDao: RoomDao? = null,
 ) : SyncLocalStore {
 
     override suspend fun pending(limit: Int): List<SyncRecord> =
@@ -37,6 +42,31 @@ class RoomSyncLocalStore(
         // 保留 pendingDelete 等同步前补做 DELETE，成功后再物理删除。
         if (existing?.pendingDelete == true) return
         val localMac = existing?.mac ?: normalized
+        // 归属变更（契约 0.25.0）：payload 的 householdId/roomId 才是权威。
+        // 本地有未完成的归属操作时让本地意图先走完，避免同步把用户刚做的移动改回去。
+        val applyOwnership = record.hasOwnership &&
+            existing?.pendingRoomPatch != true &&
+            existing?.pendingHouseholdRemoteId == null
+        val resolvedHouseholdId = if (applyOwnership) {
+            // 未知的新家庭（还没拉到结构）先落 null：设备仍存在，只是不属于当前家庭，
+            // 绝不能当成删除；切到新家庭时会由家庭同步补齐。
+            record.householdRemoteId?.let { remoteId -> householdDao?.findByRemoteId(remoteId)?.id }
+        } else {
+            existing?.householdId
+        }
+        val resolvedRoomId = if (applyOwnership) {
+            val remoteRoom = record.roomRemoteId
+            if (remoteRoom != null && resolvedHouseholdId != null) {
+                roomDao?.findByRemoteId(remoteRoom)
+                    ?.takeIf { it.householdId == resolvedHouseholdId }
+                    ?.id
+            } else {
+                null
+            }
+        } else {
+            existing?.roomId
+        }
+        val resolvedRemoteRoomId = if (applyOwnership) record.roomRemoteId else existing?.remoteRoomId
         dao.insertOrUpdate(
             // 服务端不返回 catalog 展示名；用本地缓存补齐，避免断网降级丢失。
             // alias 是 UserDevice 的必返字段：空串表示已显式清空，必须覆盖本地旧值，
@@ -56,11 +86,10 @@ class RoomSyncLocalStore(
                 macOverride = localMac,
                 createdAt = existing?.createdAt?.takeIf { it > 0 }
                     ?: System.currentTimeMillis(),
-                roomId = existing?.roomId,
-                // push/拉取只负责设备本身的 LWW 字段；家庭/房间归属由 /my/devices PATCH
-                // 与家庭同步维护，不能被服务端设备快照抹掉（否则跨家庭迁移会在 push 后丢失）。
-                householdId = existing?.householdId,
-                remoteRoomId = existing?.remoteRoomId,
+                // 归属由上方解析：只有 user_device 增量快照才覆盖，普通推送/冲突保持本地值。
+                roomId = resolvedRoomId,
+                householdId = resolvedHouseholdId,
+                remoteRoomId = resolvedRemoteRoomId,
                 pendingRoomPatch = existing?.pendingRoomPatch == true,
                 pendingRoomLocalId = existing?.pendingRoomLocalId,
                 pendingHouseholdRemoteId = existing?.pendingHouseholdRemoteId,

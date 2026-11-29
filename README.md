@@ -223,13 +223,14 @@ app/src/main/java/com/platojobs/pkotlinapp/
 - **幂等推送**：`IdempotencyKeys.forBatch` 只对**实际会上报**的字段（含 alias/广播名/型号/分组、RSSI、时间）生成稳定的 SHA-256 key；未上报字段不参与哈希，避免同内容重试被算成不同请求而 409。同一 key + 同一请求体重放会命中服务端幂等缓存（`Idempotent-Replayed: true`），同一 key + 不同请求体返回 `409 IDEMPOTENCY_CONFLICT`。
 - **冲突处理**：服务端按 LWW 返回 `conflicts`（如 `server_newer`）时以服务端版本覆盖本地，但结果会通过 `SyncOutcome.conflicts` 上报，并显示在「我的」页，**不静默覆盖**。
 - **拉取合并**：若本地记录为 `pending` 且 `updatedAt` 更新，则不被较旧的服务端版本覆盖；服务端 tombstone（`op=delete` 或 `payload.deletedAt` 非空）直接删除本地记录，同一批里以**最后一条** `op` 决定行是否存在（后到的 upsert 会让设备复活）。
+- **归属增量（契约 0.25.0 / 后端 v0.30.0）**：`/sync/changes` 的 `user_device` 快照权威携带 `householdId`/`roomId`；合并时把 remote id 解析成本地家庭/房间并**重新分桶**，设备被别的成员移出当前家庭后本机列表在同步周期内自动移除（`visibleDevices` 按当前家庭过滤），不是只改字段继续显示在原家庭。快照指向本机尚未同步到的新家庭时先落 `null`（设备行保留、`deletedAt=null`），切到该家庭后由家庭同步补齐，**绝不按删除处理**。本地有未完成的房间/家庭变更时本地意图优先，避免把刚做的移动改回去。后台每 15 分钟周期拉取（`SyncScheduler.ensurePeriodicSync`），多端同时在线无需切家庭或手动刷新。
 - **设备解绑（契约 0.22.0，待解绑队列）**：设备详情「移除设备」二次确认后**先落本地 `pendingDelete`**（行保留，卡片与详情显示「待解绑 · 联网后自动重试」），该行**不进入 `/sync/push`**，也不用本地软删冒充服务端删除。每次同步入口（`syncNow` / `coldStartPull` / `relogin`）前先补做未完成的 `DELETE api/v1/my/devices/{platform}/{externalId}`：`204` 与 `404`（已不存在）都视为成功并**物理删除本地行**，其余失败保留 `pendingDelete` 由 WorkManager 联网后按退避自动重试。服务端 tombstone 由服务端维护；账号导出仍保留 tombstone 记录，客户端不隐藏。删除后若服务端收到 `updatedAt` **严格更新**的 push，会视为重新添加并复用同一 `(user_id, platform, external_id)` 行；本地已无旧 tombstone，设备可重新出现。共享设备（非 owner）服务端返回 404，界面基于本地 `shared` 标志隐藏「移除设备」入口。增量落地仍按最后一条 `op` 决定行是否存在：待解绑行不会被「服务端仍存在」的 upsert 覆盖/复活。
 - **在线口径（openapi 0.21.0）**：服务端 `presence`（`unknown/online/offline`）由「最后一次被接受的读数上报接收时间」推导，`now - lastSeenAt <= 900s` 为 `online`，与 `recordedAt` 无关；`unknown`（从未上报）单独一档。客户端展示优先级为「本机 BLE 已连接 > 服务端 15 分钟内有上报 > 上报已超时 > 从未上报」，**不写不加限定的「在线」**：首页统计、设备卡片、房间详情汇总与设备行统一使用「本机已连接 / 15 分钟内有上报 / 超时未上报 / 从未上报」，房间详情与设备详情额外给出 `lastSeenAt` 的具体时间（服务端接收时间）。
 - **`lastSeenAt` 落库**：随 `/sync/changes` 与 `/my/devices` 增量写入本机 Room（`DeviceDao.applyLastSeenAt` 单列更新）。它是服务端只读字段：即使本地 `pending` 版本在 LWW 中胜出也会单独写入；写它**不置脏、不推进本地 `updatedAt`**，老后端缺该字段时保留本地值。`presence` 只在响应中实时推导，不落库、不参与上报。
 - **WorkManager**：`SyncWorker` 在 `NetworkType.CONNECTED` 约束下批量 push，成功后置 `synced`；失败按指数退避重试。
 - **冷启动**：`PKotlinApplication.onCreate` 只做容器装配与主题恢复；`MainActivity` 不再等待网络，直接渲染首页骨架/空态；同步、保留清理与周期调度在首帧之后由 `startBackgroundWork()` 投递到 IO 线程（详见 §12 的真实测量数字）。
 - **降级**：连续失败 3 次进入纯本地模式并持久化，主界面顶部横幅与「我的」页同步卡片都会提示；本地 Room 功能不受影响，用户可手动同步恢复。
-- **测试**：`SyncEngineTest` 覆盖幂等重试、未上报字段不参与幂等键、冲突落败上报、tombstone 删除与拉取合并；`Rfc3339Test` 覆盖 Go 纳秒时间与带时区偏移的解析；`SyncDtoMappingTest` 覆盖三态序列化（absent/空串/值）、别名与广播名隔离、absent 解析、push DTO 字段归一化、iOS 无 MAC、tombstone 与非法 id 回退；`SyncErrorKindTest` 覆盖网络/超时/401/403/409/500/未知分类；`RemoteSyncTokenTest` 覆盖「401 不自动重登、保留 token、其它错误原样抛出」；`OfflineDeviceInfoTest` 覆盖展示优先级与离线分组；`DeviceAliasPersistenceTest` 覆盖显式清空别名落库、扫描不覆盖别名/不置脏；`DeviceMigrationTest` 用真实 SQLite 验证 v3→v4、v4→v5、v5→v6 不丢数据；`DevicePresenceTest` 覆盖 unknown/online/offline 三态、900s 窗口边界与本机连接优先；`RoomDetailTest` 覆盖四档汇总与设备行状态；`DeviceMarkSyncIsolationTest` / `DeviceLastSeenMigrationTest` 验证 `lastSeenAt` 写入不置脏、不推进 `updatedAt`，迁移后历史行保持 `NULL`；`RoomSyncLocalStorePresenceTest` 锁住「字段缺失保留 / 显式 null 清空」两条分支；`DevicePresenceCopyTest` 校验四档文案与服务端接收时间显示；`RemoteDeviceUnbindRepositoryTest` 覆盖 204/404 都视为成功、500 抛错、无 token 不发请求；`SyncDtoMappingTest` 追加 `op=delete` 无 `deletedAt` 时用 `serverTs` 作墓碑与 payload `deletedAt` 优先；`SyncEngineTest` 追加同一批按最后一条 `op` 决定行存在（后到 upsert 复活墓碑）。
+- **测试**：`SyncEngineTest` 覆盖幂等重试、未上报字段不参与幂等键、冲突落败上报、tombstone 删除与拉取合并；`Rfc3339Test` 覆盖 Go 纳秒时间与带时区偏移的解析；`SyncDtoMappingTest` 覆盖三态序列化（absent/空串/值）、别名与广播名隔离、absent 解析、push DTO 字段归一化、iOS 无 MAC、tombstone 与非法 id 回退；`SyncErrorKindTest` 覆盖网络/超时/401/403/409/500/未知分类；`RemoteSyncTokenTest` 覆盖「401 不自动重登、保留 token、其它错误原样抛出」；`OfflineDeviceInfoTest` 覆盖展示优先级与离线分组；`DeviceAliasPersistenceTest` 覆盖显式清空别名落库、扫描不覆盖别名/不置脏；`DeviceMigrationTest` 用真实 SQLite 验证 v3→v4、v4→v5、v5→v6 不丢数据；`DevicePresenceTest` 覆盖 unknown/online/offline 三态、900s 窗口边界与本机连接优先；`RoomDetailTest` 覆盖四档汇总与设备行状态；`DeviceMarkSyncIsolationTest` / `DeviceLastSeenMigrationTest` 验证 `lastSeenAt` 写入不置脏、不推进 `updatedAt`，迁移后历史行保持 `NULL`；`RoomSyncLocalStorePresenceTest` 锁住「字段缺失保留 / 显式 null 清空」两条分支；`DevicePresenceCopyTest` 校验四档文案与服务端接收时间显示；`RemoteDeviceUnbindRepositoryTest` 覆盖 204/404 都视为成功、500 抛错、无 token 不发请求；`SyncDtoMappingTest` 追加 `op=delete` 无 `deletedAt` 时用 `serverTs` 作墓碑与 payload `deletedAt` 优先；`SyncEngineTest` 追加同一批按最后一条 `op` 决定行存在（后到 upsert 复活墓碑）；`RoomSyncLocalStoreOwnershipTest` 覆盖 `user_device` 快照重分桶、未知家庭落 `null` 且不删除、无归属快照保留本地、本地 pending 优先。
 
 同步往返样例（与 `openapi.yaml` 一致）：
 
@@ -328,7 +329,7 @@ app/src/main/java/com/platojobs/pkotlinapp/
 - JDK 21；
 - 与本仓库同级的 `PJGoIoT` 目录（也可用 `PJGOIOT_DIR=/path/to/PJGoIoT` 指定）。
 
-脚本会固定到后端 `v0.29.0`：HEAD 已在该 tag 时直接使用；否则自动创建临时 worktree 物化该版本（不改动你的工作区），退出时清理。可用 `E2E_BACKEND_REF` 覆盖版本。测试还会比对 `health.version`，确保实际运行的二进制也是该版本。
+脚本会固定到后端 `v0.30.0`：HEAD 已在该 tag 时直接使用；否则自动创建临时 worktree 物化该版本（不改动你的工作区），退出时清理。可用 `E2E_BACKEND_REF` 覆盖版本。测试还会比对 `health.version`，确保实际运行的二进制也是该版本。
 
 ```bash
 ./scripts/e2e-contract.sh
@@ -879,7 +880,7 @@ Content-Type: application/json
 
 ## 15. 真存储契约联调
 
-`scripts/e2e-postgres.sh` 一条命令完成：起栈 → seed → 跑契约套件 → presence 三态 → 410 分支 → 停栈。后端同样固定在 `v0.26.0`。
+`scripts/e2e-postgres.sh` 一条命令完成：起栈 → seed → 跑契约套件 → presence 三态 → 410 分支 → 归属增量 → 停栈。后端同样固定在 `v0.30.0`。
 
 ```bash
 ./scripts/e2e-postgres.sh

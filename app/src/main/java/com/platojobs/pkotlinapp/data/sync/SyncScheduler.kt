@@ -3,9 +3,11 @@ package com.platojobs.pkotlinapp.data.sync
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
@@ -30,6 +32,25 @@ class SyncScheduler(context: Context) {
         )
     }
 
+    /**
+     * 后台周期同步：多端同时在线时，别的成员移动设备/资料后，
+     * 本机无需切家庭或手动刷新也能在 15 分钟内自我纠正。
+     * 系统允许的最短周期即 15 分钟；已排队时保持原计划。
+     */
+    fun ensurePeriodicSync() {
+        workManager.enqueueUniquePeriodicWork(
+            PERIODIC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
+                .build(),
+        )
+    }
+
     private fun buildRequest() =
         OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(
@@ -42,5 +63,6 @@ class SyncScheduler(context: Context) {
 
     private companion object {
         const val WORK_NAME = "device-sync"
+        const val PERIODIC_WORK_NAME = "device-sync-periodic"
     }
 }

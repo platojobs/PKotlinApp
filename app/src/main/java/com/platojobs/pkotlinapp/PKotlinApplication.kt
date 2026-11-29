@@ -50,7 +50,11 @@ class PKotlinApplication : Application() {
             runCatching { container.syncManager.coldStartPull() }
             runCatching { container.pushRegistrationRepository.retryPending() }
         }
-        appScope.launch { runCatching { container.syncScheduler.schedule() } }
+        appScope.launch {
+            runCatching { container.syncScheduler.schedule() }
+            // 多端在场：后台周期拉取增量，别人改动家庭归属后无需手动刷新。
+            runCatching { container.syncScheduler.ensurePeriodicSync() }
+        }
         appScope.launch {
             runCatching {
                 container.ruleEngine.refresh()

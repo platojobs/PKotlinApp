@@ -83,7 +83,7 @@ class E2eContractTest {
     private val backendVersion = (
         System.getProperty("e2eBackendVersion")
             ?: System.getenv("E2E_BACKEND_VERSION")
-            ?: "0.29.0"
+            ?: "0.30.0"
         ).removePrefix("v")
     private val apiBase = "$baseUrl/api/v1"
 
@@ -2620,6 +2620,151 @@ class E2eContractTest {
     }
 
     /**
+     * 契约 0.25.0 / 后端 v0.30.0：设备被移出家庭时，旧成员必须收到恰好一条 `user_device`
+     * 定向快照（新归属、updatedAt 推进、seq 单调），且不是删除。
+     */
+    @Test
+    fun `postgres device ownership change reaches the old household member incrementally`() {
+        assumeTrue("store=$store，跳过 postgres 归属增量契约", store == "postgres")
+
+        val owner = newAnonymousSession("ownership owner")
+        val suffix = UUID.randomUUID().toString().replace("-", "").take(6).chunked(2)
+            .joinToString(":") { it.uppercase() }
+        val externalId = "AA:BB:CC:$suffix"
+        val pushedAt = System.currentTimeMillis() - 10_000
+
+        val pushResult = push(
+            pushRequestAdapter.toJson(
+                SyncPushRequest(
+                    clientId = "e2e-ownership-$externalId",
+                    devices = listOf(
+                        PushDeviceDto(
+                            id = UUID.randomUUID().toString(),
+                            platform = "android",
+                            externalId = externalId,
+                            mac = externalId.lowercase(),
+                            deviceType = "environmental_sensor",
+                            alias = Reported("归属迁移设备"),
+                            updatedAt = Rfc3339.format(pushedAt),
+                        ),
+                    ),
+                ),
+            ),
+            owner.token,
+            "e2e-ownership-push-${UUID.randomUUID()}",
+        )
+        assertEquals(200, pushResult.code)
+
+        val homeId = captureStep("ownership: owner creates a household") {
+            val created = post("/households", """{"name":"e2e-ownership-home"}""", owner.token)
+            assertEquals(201, created.code)
+            parseMap(created.body)["id"] as? String ?: error("missing household id")
+        }
+        val roomId = captureStep("ownership: owner creates a room and assigns the device") {
+            val room = post("/households/$homeId/rooms", """{"name":"客厅"}""", owner.token)
+            assertEquals(201, room.code)
+            val id = parseMap(room.body)["id"] as? String ?: error("missing room id")
+            val patched = patch(
+                "/my/devices/android/$externalId",
+                """{"householdId":"$homeId","roomId":"$id"}""",
+                owner.token,
+            )
+            assertEquals(200, patched.code)
+            id
+        }
+        assertTrue(roomId.isNotBlank())
+
+        val member = captureStep("ownership: second account joins the household") {
+            val created = post("/households/$homeId/invitations", "{}", owner.token)
+            assertEquals(201, created.code)
+            val code = parseMap(created.body)["code"] as? String ?: error("missing invite code")
+            val session = newAnonymousSession("ownership member")
+            val claimed = post("/households/invitations/claim", claimBody(code), session.token)
+            assertEquals(200, claimed.code)
+            assertEquals(homeId, parseMap(claimed.body)["id"])
+            session
+        }
+
+        val memberCursor = maxChangeSeq(member.token)
+        val baseline = captureStep("ownership: member baseline contains the device upsert") {
+            val events = collectedChanges(member.token, 0L)
+            val upsert = events
+                .filter { it.entity == "user_device" && it.payload?.externalId == externalId }
+                .maxByOrNull { it.seq ?: 0L }
+                ?: error("member never saw the device")
+            assertEquals(homeId, upsert.payload?.householdId)
+            assertEquals(roomId, upsert.payload?.roomId)
+            upsert
+        }
+        val previousUpdatedAt = requireNotNull(Rfc3339.parse(baseline.payload?.updatedAt)) {
+            "baseline missing updatedAt"
+        }
+
+        val personalHomeId = captureStep("ownership: owner resolves the personal household") {
+            val result = get("/households", owner.token)
+            assertEquals(200, result.code)
+            (parseMap(result.body)["items"] as? List<*>).orEmpty()
+                .map { it as? Map<*, *> }
+                .firstOrNull { it?.get("personal") == true }
+                ?.get("id") as? String
+                ?: error("missing personal household")
+        }
+
+        step("ownership: owner moves the device back to the personal household") {
+            val result = patch(
+                "/my/devices/android/$externalId",
+                """{"householdId":"$personalHomeId","roomId":""}""",
+                owner.token,
+            )
+            assertEquals(200, result.code)
+            val device = parseMap(result.body)
+            assertEquals(personalHomeId, device["householdId"])
+            assertNull(device["roomId"])
+        }
+
+        step("ownership: old member gets exactly one targeted snapshot with the new household") {
+            val events = collectedChanges(member.token, memberCursor)
+            val moved = events.filter {
+                it.entity == "user_device" && it.payload?.externalId == externalId
+            }
+            // 恰好一条，不重复投递。
+            assertEquals(1, moved.size)
+            val change = moved.single()
+            assertEquals("upsert", change.op)
+            assertFalse(change.payload?.deleted == true)
+            assertEquals(personalHomeId, change.payload?.householdId)
+            assertNull(change.payload?.roomId)
+            // 归属变更也必须推进 updatedAt。
+            val updatedAt = requireNotNull(Rfc3339.parse(change.payload?.updatedAt))
+            assertTrue("updatedAt should advance: $updatedAt <= $previousUpdatedAt", updatedAt > previousUpdatedAt)
+            // seq 单调递增。
+            val seq = requireNotNull(change.seq)
+            assertTrue("seq should advance beyond $memberCursor", seq > memberCursor)
+            val seqs = events.mapNotNull { it.seq }
+            assertTrue("seq must be strictly increasing", seqs.zipWithNext().all { (a, b) -> b > a })
+        }
+
+        step("ownership: re-pulling the same cursor does not duplicate the change") {
+            val again = collectedChanges(member.token, memberCursor)
+                .count { it.entity == "user_device" && it.payload?.externalId == externalId }
+            assertEquals(1, again)
+        }
+
+        step("ownership: the device is still alive, not tombstoned") {
+            val mine = get("/my/devices", owner.token)
+            assertEquals(200, mine.code)
+            val device = (parseMap(mine.body)["items"] as? List<*>).orEmpty()
+                .map { it as? Map<*, *> }
+                .firstOrNull { it?.get("externalId") == externalId }
+                ?: error("device disappeared from owner list")
+            assertEquals(personalHomeId, device["householdId"])
+            assertNull(device["deletedAt"])
+        }
+
+        println("[E2E] SUMMARY: postgres ownership change contract passed")
+    }
+
+    /**
      * v0.23.0 会话链路跑在真 Postgres 上：refresh 后旧 token 立刻 401、吊销单个会话后该 token 401、
      * 其它会话不受影响；跨用户场景 404 在场景用例中已覆盖。
      */
@@ -2962,6 +3107,31 @@ class E2eContractTest {
         println("[E2E] PASS $name")
         return value
     }
+
+    /** 翻页收集增量变更，直到 hasMore=false；用于跨账号增量断言。 */
+    private fun collectedChanges(token: String, fromCursor: Long): List<SyncChangeDto> {
+        val collected = mutableListOf<SyncChangeDto>()
+        var cursor = fromCursor
+        var guard = 0
+        while (guard++ < 20) {
+            val result = getWithQuery(
+                "/sync/changes",
+                token,
+                listOf("cursor" to cursor.toString(), "limit" to "100"),
+            )
+            assertEquals(200, result.code)
+            val page = changesResponseAdapter.fromJson(result.body) ?: error("empty changes body")
+            collected += page.changes.orEmpty()
+            if (page.hasMore != true) return collected
+            val next = page.nextCursor ?: error("hasMore without nextCursor")
+            assertTrue("changes cursor did not advance: $cursor -> $next", next > cursor)
+            cursor = next
+        }
+        error("changes pagination did not terminate")
+    }
+
+    private fun maxChangeSeq(token: String): Long =
+        collectedChanges(token, 0L).maxOfOrNull { it.seq ?: 0L } ?: 0L
 
     private fun get(path: String, token: String? = null): HttpResult =
         execute("GET", path, body = null, token = token)

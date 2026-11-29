@@ -326,7 +326,11 @@ class AppContainer(context: Context) {
         SyncManager(
             dao = database.deviceDao(),
             engine = SyncEngine(
-                local = RoomSyncLocalStore(database.deviceDao()),
+                local = RoomSyncLocalStore(
+                    dao = database.deviceDao(),
+                    householdDao = database.householdDao(),
+                    roomDao = database.roomDao(),
+                ),
                 remote = remoteSyncDataSource,
                 cursorStore = syncPrefs,
                 // 410 只处理一次，记录状态供「我的」展示，不做重试。

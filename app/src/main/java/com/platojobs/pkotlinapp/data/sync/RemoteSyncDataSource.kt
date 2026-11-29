@@ -368,7 +368,8 @@ internal fun SyncChangeDto.toDomain(): SyncRecord? {
     val record = device.toDomain() ?: return null
     val tombstone = record.deletedAt
         ?: if (op == "delete") (Rfc3339.parse(serverTs) ?: record.updatedAt) else null
-    return record.copy(deletedAt = tombstone)
+    // 只有 change_log 的 user_device 快照才携带权威归属；冲突回包缺省时保留本地归属。
+    return record.copy(deletedAt = tombstone, hasOwnership = true)
 }
 
 internal fun SyncDeviceDto.toDomain(): SyncRecord? {
@@ -414,6 +415,9 @@ internal fun SyncDeviceDto.toDomain(): SyncRecord? {
         hasLastSeenAt = lastSeenField != null,
         // 只读归属：本人设备=当前 userId，共享设备=对方 userId；随设备变化与删除快照一起下发。
         ownerUserId = ownerUserId?.takeIf { it.isNotBlank() },
+        // 家庭/房间归属（契约 0.25.0）：快照里可能从 A 家庭改到 B 家庭，甚至是 null。
+        householdRemoteId = householdId?.takeIf { it.isNotBlank() },
+        roomRemoteId = roomId?.takeIf { it.isNotBlank() },
     )
 }
 

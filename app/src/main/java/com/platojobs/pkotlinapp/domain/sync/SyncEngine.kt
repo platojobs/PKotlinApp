@@ -57,6 +57,18 @@ data class SyncRecord(
      * 客户端只用来判断可编辑性，**不参与 push**；删除 tombstone 也保留该值。
      */
     val ownerUserId: String? = null,
+    /**
+     * change_log `user_device` 快照携带的家庭归属（remote id）。
+     * 仅当 [hasOwnership] 为 true 时权威；null 表示设备当前无家庭归属。
+     */
+    val householdRemoteId: String? = null,
+    /** 同上，房间归属；null 表示未分配房间。 */
+    val roomRemoteId: String? = null,
+    /**
+     * 该记录是否携带归属（仅 `user_device` 增量快照为 true）。
+     * 普通推送/冲突回包缺省，必须保留本地归属，不能被空值抹掉。
+     */
+    val hasOwnership: Boolean = false,
 )
 
 data class SyncPullPage(

@@ -608,9 +608,10 @@ Debug / Release 都可通过 `apiBaseUrl` 切换；发布前请传入正式域�
   - `POST /households/{id}/leave`：成员退出；owner 还有其他成员时服务端返回 409。成功后本地删除该家庭的房间、共享设备与设备归属，清除当前家庭偏好，回落到个人家庭。
   - `GET /households/{id}/invitations` / `DELETE /households/{id}/invitations/{invitationId}`：列表只消费 `codeHashPrefix`、`status`、`attempts`、`expiresAt`、`createdAt`，**不请求也不展示明文**；撤销只对未使用且未过期的码有效。
   - `PUT /households/{id}/rooms/order`：整段集合顺序提交（`roomIds` 为完整列表），服务端按数组下标重写 `sortOrder`。
+  - `DELETE /households/{id}`：owner 解散非个人家庭（204）。服务端级联删除成员/房间/邀请码，设备回到各自个人家庭并清空房间；成功后本地删除该家庭、共享设备与房间，清空当前家庭偏好并回落个人家庭，随后重拉设备。个人家庭与非 owner 不出现「解散家庭」入口，重复删除按 404 处理。
 - **错误判定**：HTTP 409 映射为 `HouseholdConflictException`（保留 `error.code`），重排集合不一致再转换为 `RoomSetMismatchException`；分类统一为 `HouseholdErrorKind.CONFLICT`。后端 v0.13.0 未提供 `ROOM_SET_MISMATCH`，因此绝不解析 `message`，只依据 HTTP 状态与 `error.code` 做机读判断，未来后端补码时可平滑替换。
 - **409 重试策略**：本地先按用户操作乐观落顺序（离线也保留）；若存在未上传房间先补传，再整段 PUT。收到 409 时立即重新拉取服务端房间集合覆盖本地并抛 `RoomSetMismatchException`，UI 提示「房间列表已变化，已刷新」，用户看到的即为最新顺序，不需要盲目重试；网络错误则保留本地顺序并标记「未同步」。
-- **权限与可见性**：`householdCapabilities()` 统一计算入口——owner 可见重命名、签发/撤销邀请码、移除成员；member 全部隐藏，仅保留「退出家庭」；owner 且 `memberCount > 1` 时退出按钮被拦截，展示「请先转让所有权或移除其他成员」。成员行仅 owner 可长按移除，二次确认文案说明对方设备会回到其个人家庭。
+- **权限与可见性**：`householdCapabilities()` 统一计算入口——owner 可见重命名、签发/撤销邀请码、移除成员、解散家庭（`canDeleteHousehold`）；member 全部隐藏，仅保留「退出家庭」；owner 且 `memberCount > 1` 时退出按钮被拦截，展示「请先转让所有权或移除其他成员」。成员行仅 owner 可长按移除，二次确认文案说明对方设备会回到其个人家庭。
 - **计数**：首页家庭 Chip 使用服务端 `deviceCount`，家庭卡片使用 `memberCount/deviceCount/roomCount`；服务端数字是唯一来源。
 
 ### 6.14 所有权转让、产品目录与「我的」三入口（v0.16.0）
@@ -685,7 +686,7 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 
 ./gradlew assembleDebug        # Debug APK
 ./gradlew lintDebug            # Lint
-./gradlew testDebugUnitTest    # 单元测试（当前 497 个）
+./gradlew testDebugUnitTest    # 单元测试（当前 498 个）
 ./gradlew assembleRelease      # 签名 Release APK
 ./gradlew bundleRelease        # 签名 Release AAB
 

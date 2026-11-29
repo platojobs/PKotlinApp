@@ -323,6 +323,8 @@ class HouseholdStructuralSyncTest {
 
         override suspend fun leave(remoteId: String) = Unit
 
+        override suspend fun deleteHousehold(remoteId: String) = Unit
+
         override suspend fun transferOwnership(remoteId: String, userId: String) =
             throw UnsupportedOperationException()
 

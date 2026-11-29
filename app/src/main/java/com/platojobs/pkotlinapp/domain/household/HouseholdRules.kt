@@ -118,6 +118,8 @@ data class HouseholdCapabilities(
     val canLeave: Boolean,
     /** owner 还有其他成员：展示「请先转让所有权或移除其他成员」。 */
     val leaveBlockedByMembers: Boolean,
+    /** owner 可解散非个人家庭：级联删除成员/房间/邀请码，设备回到各自个人家庭。 */
+    val canDeleteHousehold: Boolean = false,
 )
 
 /**
@@ -164,5 +166,6 @@ fun householdCapabilities(
         canTransferOwnership = owner && hasOtherMembers && transferSupported,
         canLeave = !household.isPersonal && !leaveBlocked,
         leaveBlockedByMembers = leaveBlocked,
+        canDeleteHousehold = owner && !household.isPersonal,
     )
 }

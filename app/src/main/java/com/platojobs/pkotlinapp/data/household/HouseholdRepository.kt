@@ -345,6 +345,28 @@ class HouseholdRepository(
     }
 
     /**
+     * 解散家庭（owner 专属）：服务端级联删除成员/房间/邀请码，成员设备回到各自个人家庭。
+     * 本地清理顺序与退出家庭一致：先删共享设备，再清归属与房间，最后删家庭行并回落个人家庭；
+     * 随后刷新列表并重拉设备，让本人设备重新挂到个人家庭。
+     */
+    suspend fun deleteHousehold(): Household? = mutex.withLock {
+        val row = currentRow() ?: throw HouseholdNotFoundException()
+        remote.deleteHousehold(row.remoteId)
+        roomDao.deleteForHousehold(row.id)
+        // 先删共享设备（依赖 householdId），再清归属，否则共享行会变成无主残留。
+        deviceDao.deleteSharedForHousehold(row.id)
+        deviceDao.clearHouseholdAssignments(row.id)
+        householdDao.delete(row.id)
+        if (prefs.currentHouseholdRemoteId == row.remoteId) {
+            prefs.currentHouseholdRemoteId = null
+            _currentRemoteId.value = null
+        }
+        runCatching { refreshLocked() }
+        currentRow()?.let { personal -> runCatching { pullDevices(personal) } }
+        currentRow()?.toDomain()
+    }
+
+    /**
      * 整段重排：本地先落顺序（离线也保留），未上传的房间先补传，再按集合整体提交。
      *
      * 409 表示服务端房间集合已变化：立即重新拉取覆盖本地，并抛出 [RoomSetMismatchException]

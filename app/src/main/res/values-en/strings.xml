@@ -955,6 +955,11 @@
     <string name="household_leave_message">This household\'s rooms and shared devices will no longer be shown on this device. Leave?</string>
     <string name="household_leave_blocked">Transfer ownership or remove other members first</string>
     <string name="household_left">Left household. Current: %1$s</string>
+    <string name="household_delete">Dissolve household</string>
+    <string name="household_delete_title">Dissolve household?</string>
+    <string name="household_delete_message">This removes the household, its members, rooms and invite codes. All devices return to their owners\' personal households. This cannot be undone.</string>
+    <string name="household_delete_action">Dissolve</string>
+    <string name="household_deleted">Household dissolved. Current: %1$s</string>
     <string name="household_conflict">Household data changed; refresh and try again</string>
     <string name="household_invitation_list_title">Issued invitations</string>
     <string name="household_invitation_list_empty">No unused invitations</string>

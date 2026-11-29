@@ -147,6 +147,12 @@ interface HouseholdRemote {
     suspend fun removeMember(remoteId: String, userId: String)
     suspend fun leave(remoteId: String)
 
+    /**
+     * 解散家庭（owner 专属）：服务端级联删除成员/房间/邀请码，成员设备回到各自个人家庭。
+     * 个人家庭不可解散（服务端 403）。
+     */
+    suspend fun deleteHousehold(remoteId: String)
+
     /** 转让所有权；老后端没有该路由时抛 [HouseholdNotFoundException]。 */
     suspend fun transferOwnership(remoteId: String, userId: String): HouseholdSnapshot
 

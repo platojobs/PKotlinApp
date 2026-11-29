@@ -122,6 +122,7 @@ class HouseholdRulesTest {
         assertTrue(caps.canTransferOwnership)
         assertFalse(caps.canLeave)
         assertTrue(caps.leaveBlockedByMembers)
+        assertTrue(caps.canDeleteHousehold)
     }
 
     @Test
@@ -133,6 +134,7 @@ class HouseholdRulesTest {
         assertFalse(caps.canTransferOwnership)
         assertTrue(caps.canLeave)
         assertFalse(caps.leaveBlockedByMembers)
+        assertFalse(caps.canDeleteHousehold)
     }
 
     @Test
@@ -143,6 +145,7 @@ class HouseholdRulesTest {
         assertFalse(caps.canRemoveMembers)
         assertFalse(caps.canTransferOwnership)
         assertTrue(caps.canLeave)
+        assertTrue(caps.canDeleteHousehold)
     }
 
     @Test
@@ -164,6 +167,7 @@ class HouseholdRulesTest {
             household(role = HouseholdRole.OWNER, memberCount = 1, isPersonal = true),
         )
         assertFalse(caps.canLeave)
+        assertFalse(caps.canDeleteHousehold)
     }
 
     @Test

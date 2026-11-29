@@ -1444,6 +1444,93 @@ class E2eContractTest {
             assertEquals(404, get("/households/$householdId", user.token).code)
         }
 
+        // ---- v0.27.0：DELETE /households/{id} 解散家庭（owner 专属，设备回个人家庭） ----
+        val dissolveDevice = run {
+            val suffix = UUID.randomUUID().toString().replace("-", "").take(6).chunked(2)
+                .joinToString(":") { it.uppercase() }
+            "AA:BB:CC:$suffix"
+        }
+        step("dissolve: owner pushes a device") {
+            val push = PushDeviceDto(
+                id = UUID.randomUUID().toString(),
+                platform = "android",
+                externalId = dissolveDevice,
+                mac = dissolveDevice.lowercase(),
+                alias = Reported("待解散设备"),
+                scanRecords = emptyList(),
+                updatedAt = Rfc3339.format(System.currentTimeMillis() - 5_000),
+            )
+            val result = post(
+                "/sync/push",
+                pushRequestAdapter.toJson(
+                    SyncPushRequest(clientId = "e2e-dissolve-client", devices = listOf(push)),
+                ),
+                user.token,
+            )
+            assertEquals(200, result.code)
+        }
+        val dissolveHomeId = captureStep("dissolve: owner creates household") {
+            val created = post("/households", """{"name":"e2e-dissolve"}""", user.token)
+            assertEquals(201, created.code)
+            parseMap(created.body)["id"] as? String ?: error("missing household id")
+        }
+        captureStep("dissolve: owner creates a room and assigns the device") {
+            val room = post("/households/$dissolveHomeId/rooms", """{"name":"客厅"}""", user.token)
+            assertEquals(201, room.code)
+            val roomId = parseMap(room.body)["id"] as? String ?: error("missing room id")
+            val patched = patch(
+                "/my/devices/android/$dissolveDevice",
+                """{"householdId":"$dissolveHomeId","roomId":"$roomId"}""",
+                user.token,
+            )
+            assertEquals(200, patched.code)
+        }
+        val dissolveMember = captureStep("dissolve: second account joins") {
+            val created = post("/households/$dissolveHomeId/invitations", "{}", user.token)
+            assertEquals(201, created.code)
+            val invite = parseMap(created.body)["code"] as? String ?: error("missing invite code")
+            val session = newAnonymousSession("dissolve member")
+            post("/households/invitations/claim", claimBody(invite), session.token)
+            session
+        }
+        step("dissolve: member cannot delete the household (403)") {
+            assertEquals(403, delete("/households/$dissolveHomeId", dissolveMember.token).code)
+        }
+        val personalHomeId = captureStep("dissolve: personal household cannot be deleted (403)") {
+            val list = get("/households", user.token)
+            assertEquals(200, list.code)
+            val personal = (parseMap(list.body)["items"] as? List<*>).orEmpty()
+                .map { it as? Map<*, *> }
+                .firstOrNull { it?.get("personal") == true }
+                ?: error("personal household missing")
+            val id = personal["id"] as? String ?: error("personal household id missing")
+            assertEquals(403, delete("/households/$id", user.token).code)
+            id
+        }
+        step("dissolve: owner deletes household (204) and repeat returns 404") {
+            assertEquals(204, delete("/households/$dissolveHomeId", user.token).code)
+            assertEquals(404, get("/households/$dissolveHomeId", user.token).code)
+            assertEquals(404, delete("/households/$dissolveHomeId", user.token).code)
+        }
+        step("dissolve: device returns to personal household with no room") {
+            val result = get("/my/devices", user.token)
+            assertEquals(200, result.code)
+            val device = (parseMap(result.body)["items"] as? List<*>).orEmpty()
+                .map { it as? Map<*, *> }
+                .firstOrNull { it?.get("externalId") == dissolveDevice }
+                ?: error("dissolved device missing")
+            assertEquals(personalHomeId, device["householdId"])
+            assertNull(device["roomId"])
+        }
+        step("dissolve: member no longer sees the household") {
+            val list = get("/households", dissolveMember.token)
+            assertEquals(200, list.code)
+            val stillThere = (parseMap(list.body)["items"] as? List<*>).orEmpty()
+                .map { it as? Map<*, *> }
+                .any { it?.get("id") == dissolveHomeId }
+            assertFalse("dissolved household still visible to member", stillThere)
+        }
+
         // ---- v0.14.0：成员 isSelf 与所有权转让 ----
         val transferHomeId = captureStep("transfer: owner creates a separate household") {
             val result = post("/households", """{"name":"e2e-transfer"}""", user.token)

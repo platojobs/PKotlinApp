@@ -600,8 +600,34 @@ class ProfileViewModel(
         }
     }
 
-    private fun startInviteCountdown(invitation: HouseholdInvitation) {
-        inviteTicker?.cancel()
+    /**
+     * 解散当前家庭（owner 专属）：服务端级联删除成员/房间/邀请码，设备回到各自个人家庭。
+     * 成功后本地回落到个人家庭，界面随家庭切换自动收起管理入口。
+     */
+    fun deleteHousehold() {
+        if (_householdBusy.value) return
+        viewModelScope.launch {
+            _householdBusy.value = true
+            try {
+                val remaining = householdRepository.deleteHousehold()
+                _invite.value = InviteState()
+                _members.value = emptyList()
+                _invitations.value = emptyList()
+                _accountMessage.emit(
+                    appContext.getString(
+                        R.string.household_deleted,
+                        remaining?.name ?: appContext.getString(R.string.household_none),
+                    ),
+                )
+            } catch (e: Exception) {
+                _accountMessage.emit(householdErrorText(e))
+            } finally {
+                _householdBusy.value = false
+            }
+        }
+    }
+
+    private fun startInviteCountdown(invitation: HouseholdInvitation) {        inviteTicker?.cancel()
         inviteTicker = viewModelScope.launch {
             while (isActive) {
                 val remaining = remainingSeconds(invitation)

@@ -493,6 +493,9 @@ class ProfileFragment : Fragment() {
         binding.householdSection.householdLeaveButton.setOnClickListener {
             confirmLeaveHousehold()
         }
+        binding.householdSection.householdDeleteButton.setOnClickListener {
+            confirmDeleteHousehold()
+        }
         binding.householdSection.householdInviteButton.setOnClickListener {
             viewModel.generateInvitation()
         }
@@ -567,8 +570,22 @@ class ProfileFragment : Fragment() {
             .show()
     }
 
-    private fun confirmRemoveMember(member: HouseholdMember) {
+    private fun confirmDeleteHousehold() {
+        val household = viewModel.currentHousehold.value ?: return
+        if (!householdCapabilities(household, viewModel.supportsOwnershipTransfer()).canDeleteHousehold) {
+            return
+        }
         MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.household_delete_title)
+            .setMessage(R.string.household_delete_message)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.household_delete_action) { _, _ ->
+                viewModel.deleteHousehold()
+            }
+            .show()
+    }
+
+    private fun confirmRemoveMember(member: HouseholdMember) {        MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.household_member_remove_title)
             .setMessage(R.string.household_member_remove_message)
             .setNegativeButton(R.string.action_cancel, null)
@@ -638,6 +655,8 @@ class ProfileFragment : Fragment() {
 
         section.householdLeaveButton.visibility =
             if (household != null && !household.isPersonal) View.VISIBLE else View.GONE
+        section.householdDeleteButton.visibility =
+            if (capabilities.canDeleteHousehold) View.VISIBLE else View.GONE
         section.householdLeaveHint.visibility =
             if (capabilities.leaveBlockedByMembers) View.VISIBLE else View.GONE
         section.householdLeaveHint.text = getString(R.string.household_leave_blocked)

@@ -128,6 +128,26 @@ class HouseholdRepositoryTest {
     }
 
     @Test
+    fun `dissolving a household deletes it remotely and falls back to personal`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        repo.switchHousehold(FAMILY)
+        assertTrue(db.roomDao().getRooms().isNotEmpty())
+        assertTrue(
+            householdCapabilities(repo.currentHousehold.value, true).canDeleteHousehold,
+        )
+
+        val remaining = repo.deleteHousehold()
+
+        assertEquals(listOf(FAMILY), remote.deletedHouseholds)
+        assertEquals(PERSONAL, remaining?.remoteId)
+        assertNull(db.householdDao().findByRemoteId(FAMILY))
+        assertTrue(db.roomDao().getRooms().isEmpty())
+        assertNull(db.deviceDao().find("shared:android:$MEMBER_DEVICE"))
+        // 个人家庭不可解散。
+        assertFalse(householdCapabilities(repo.currentHousehold.value, true).canDeleteHousehold)
+    }
+
+    @Test
     fun `invitation list has no plaintext and revoke removes the entry`() = runBlocking {
         seedFamilyWithSharedDevice()
         repo.switchHousehold(FAMILY)
@@ -235,6 +255,7 @@ class HouseholdRepositoryTest {
         val removedMembers = mutableListOf<String>()
         val revokedInvitations = mutableListOf<String>()
         val leftHouseholds = mutableListOf<String>()
+        val deletedHouseholds = mutableListOf<String>()
         val transfers = mutableListOf<String>()
         var conflictOnReorder = false
         var offline = false
@@ -282,8 +303,15 @@ class HouseholdRepositoryTest {
             devices.removeAll { it.householdRemoteId == remoteId }
         }
 
-        override suspend fun createInvitation(remoteId: String) = HouseholdInvitation("ABCD2345", NOW + 60_000)
+        override suspend fun deleteHousehold(remoteId: String) {
+            failIfOffline()
+            deletedHouseholds += remoteId
+            householdRows.remove(remoteId)
+            rooms.remove(remoteId)
+            devices.removeAll { it.householdRemoteId == remoteId }
+        }
 
+        override suspend fun createInvitation(remoteId: String) = HouseholdInvitation("ABCD2345", NOW + 60_000)
         override suspend fun listInvitations(remoteId: String): List<HouseholdInvitationInfo> =
             invitationRows.toList()
 

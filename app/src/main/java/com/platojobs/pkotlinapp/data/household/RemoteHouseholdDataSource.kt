@@ -97,6 +97,10 @@ class RemoteHouseholdDataSource(
         api.leaveHousehold(auth, remoteId)
     }
 
+    override suspend fun deleteHousehold(remoteId: String) = withToken { auth ->
+        api.deleteHousehold(auth, remoteId)
+    }
+
     /**
      * 转让所有权。403/404/409 统一由 [withToken] 转成可读异常；
      * 405（方法不存在）说明老后端没有该路由，标记能力不可用供 UI 隐藏。

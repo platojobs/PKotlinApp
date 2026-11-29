@@ -542,6 +542,52 @@ class HouseholdRepository(
         if (error != null) throw error
     }
 
+    /**
+     * 新扫描设备自动归当前家庭：只在当前是非个人家庭且设备还没有归属时排队。
+     * 共享家庭里保存的设备不再落「未归属」；设备 push 成功后由下一轮同步 PATCH 携带家庭。
+     */
+    suspend fun adoptNewDevice(mac: String) {
+        val current = currentRow() ?: return
+        if (current.isPersonal) return
+        val device = deviceDao.find(mac) ?: return
+        if (device.shared || device.householdId != null) return
+        deviceDao.queueHouseholdMove(mac, current.id, current.remoteId)
+    }
+
+    /**
+     * 跨家庭迁移：按契约清空旧房间并 PATCH 目标家庭。
+     *
+     * 离线/设备尚未 push 时保留本机乐观归属与 pending，稍后自动重试；
+     * 403/404 等终态失败回滚到迁移前的家庭并抛出可读错误，避免设备停在目标家庭而消失。
+     *
+     * @return true 表示服务端已确认；false 表示已落队列，等待后续同步生效。
+     */
+    suspend fun moveDeviceToHousehold(mac: String, targetRemoteId: String): Boolean = mutex.withLock {
+        val target = householdDao.findByRemoteId(targetRemoteId) ?: throw HouseholdNotFoundException()
+        val device = deviceDao.find(mac) ?: throw HouseholdNotFoundException()
+        if (device.shared) throw HouseholdNotFoundException()
+        if (device.householdId == target.id) return@withLock true
+        val previousHouseholdId = device.householdId
+        val current = currentRow()
+        deviceDao.queueHouseholdMove(mac, target.id, target.remoteId)
+        // 尚未 push 的设备在 /my/devices 里还不存在，PATCH 会 404；
+        // 保留 pending，等 push 成功后的下一轮同步再上报归属。
+        if (device.syncState == "pending") return@withLock false
+        val error = flushPendingPatches(current) ?: return@withLock true
+        if (classifyHouseholdError(error) == HouseholdErrorKind.OFFLINE) return@withLock false
+        // 终态失败：撤销乐观归属。原家庭能被回读就用服务端真值恢复家庭与房间；
+        // 原先未归属（或不在当前家庭视图）时显式恢复为未归属，防止设备「消失」。
+        val previousRow = previousHouseholdId?.let { id ->
+            householdDao.getAll().firstOrNull { it.id == id }
+        }
+        if (previousRow != null) {
+            runCatching { pullDevices(previousRow) }
+        } else {
+            deviceDao.restoreHousehold(mac, null)
+        }
+        throw error
+    }
+
     private suspend fun mergeRooms(row: HouseholdEntity) {
         val local = roomDao.getRoomsForHousehold(row.id)
         val snapshots = local.map {
@@ -684,6 +730,9 @@ class HouseholdRepository(
                 deviceDao.finishRoomPatch(device.mac)
                 return@forEach
             }
+            // 尚未推送到服务端的设备：/my/devices 里还没有它，PATCH 会 404 被当成终态。
+            // 保留 pending，等 push 成功后的下一轮同步再上报。
+            if (device.syncState == "pending") return@forEach
             val targetLocalId = device.pendingRoomLocalId
             val targetRoom = if (targetLocalId != null) roomDao.find(targetLocalId) else null
             if (targetLocalId != null && targetRoom == null) {
@@ -693,8 +742,9 @@ class HouseholdRepository(
                 return@forEach
             }
             val roomRemoteId = if (targetLocalId == null) "" else targetRoom?.remoteId.orEmpty()
-            val householdRemoteId =
-                if (roomRemoteId.isEmpty()) null else device.pendingHouseholdRemoteId ?: row?.remoteId
+            // 跨家庭迁移（无房间）必须显式上报目标家庭；普通移出房间仍沿用原来的「不带家庭」。
+            val householdRemoteId = device.pendingHouseholdRemoteId
+                ?: if (roomRemoteId.isEmpty()) null else row?.remoteId
             try {
                 remote.patchDevice(
                     platform = device.platform,

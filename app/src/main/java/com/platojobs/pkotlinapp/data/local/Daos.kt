@@ -78,6 +78,24 @@ interface DeviceDao {
         householdRemoteId: String?,
     )
 
+    /**
+     * 跨家庭迁移：本地先归入目标家庭并清空旧房间（契约要求迁移时清房间），
+     * 再由下一轮同步 PATCH householdId + roomId=""。
+     */
+    @Query(
+        "UPDATE devices SET householdId = :householdId, roomId = NULL, remoteRoomId = NULL, " +
+            "pendingRoomPatch = 1, pendingRoomLocalId = NULL, " +
+            "pendingHouseholdRemoteId = :householdRemoteId WHERE mac = :mac",
+    )
+    suspend fun queueHouseholdMove(mac: String, householdId: Long, householdRemoteId: String)
+
+    /** 跨家庭迁移被 4xx 拒绝：撤销本地乐观归属，回到迁移前的家庭（null 即未归属）。 */
+    @Query(
+        "UPDATE devices SET householdId = :householdId, pendingRoomPatch = 0, " +
+            "pendingRoomLocalId = NULL, pendingHouseholdRemoteId = NULL WHERE mac = :mac",
+    )
+    suspend fun restoreHousehold(mac: String, householdId: Long?)
+
     @Query(
         "SELECT * FROM devices WHERE pendingRoomPatch = 1 AND deletedAt IS NULL " +
             "ORDER BY lastSeenTimestamp ASC",
@@ -90,9 +108,14 @@ interface DeviceDao {
     )
     suspend fun finishRoomPatch(mac: String)
 
-    /** 服务端设备快照：待上报的房间变更优先，不能被拉取覆盖；本机 pending 设备也不能被误标已同步。 */
+    /**
+     * 服务端设备快照：待上报的房间/家庭变更优先，不能被拉取覆盖；
+     * 本机 pending 设备也不能被误标已同步。
+     */
     @Query(
-        "UPDATE devices SET householdId = :householdId, remoteRoomId = :remoteRoomId, " +
+        "UPDATE devices SET " +
+            "householdId = CASE WHEN pendingRoomPatch = 1 THEN householdId ELSE :householdId END, " +
+            "remoteRoomId = CASE WHEN pendingRoomPatch = 1 THEN remoteRoomId ELSE :remoteRoomId END, " +
             "roomId = CASE WHEN pendingRoomPatch = 1 THEN roomId ELSE :roomId END, " +
             "syncState = CASE WHEN syncState = 'pending' THEN syncState ELSE 'synced' END " +
             "WHERE mac = :mac",

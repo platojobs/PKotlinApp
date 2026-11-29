@@ -2,8 +2,10 @@ package com.platojobs.pkotlinapp.data.household
 
 import androidx.room.Room
 import com.platojobs.pkotlinapp.data.local.AppDatabase
+import com.platojobs.pkotlinapp.data.local.DeviceEntity
 import com.platojobs.pkotlinapp.data.sync.SyncPrefs
 import com.platojobs.pkotlinapp.domain.household.HouseholdConflictException
+import com.platojobs.pkotlinapp.domain.household.HouseholdForbiddenException
 import com.platojobs.pkotlinapp.domain.household.HouseholdInvitation
 import com.platojobs.pkotlinapp.domain.household.HouseholdInvitationInfo
 import com.platojobs.pkotlinapp.domain.household.HouseholdMember
@@ -216,6 +218,168 @@ class HouseholdRepositoryTest {
         assertTrue(!repo.status.value.synced)
     }
 
+    @Test
+    fun `new device scanned in a shared household is adopted by the current family`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        repo.switchHousehold(FAMILY)
+        val mac = "AA:BB:CC:00:00:02"
+        db.deviceDao().insertOrUpdate(
+            DeviceEntity(
+                mac = mac,
+                name = "",
+                lastRssi = -50,
+                lastSeenTimestamp = NOW,
+                id = mac,
+                platform = "android",
+                externalId = mac,
+                updatedAt = NOW,
+                deletedAt = null,
+                syncState = "pending",
+            ),
+        )
+
+        repo.adoptNewDevice(mac)
+
+        val familyId = requireNotNull(db.householdDao().findByRemoteId(FAMILY)).id
+        val device = requireNotNull(db.deviceDao().find(mac))
+        assertEquals(familyId, device.householdId)
+        assertTrue(device.pendingRoomPatch)
+        assertEquals(FAMILY, device.pendingHouseholdRemoteId)
+    }
+
+    @Test
+    fun `new device is not adopted by the personal household`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        repo.switchHousehold(PERSONAL)
+        val mac = "AA:BB:CC:00:00:03"
+        db.deviceDao().insertOrUpdate(
+            DeviceEntity(
+                mac = mac,
+                name = "",
+                lastRssi = -50,
+                lastSeenTimestamp = NOW,
+                id = mac,
+                platform = "android",
+                externalId = mac,
+                updatedAt = NOW,
+                deletedAt = null,
+                syncState = "pending",
+            ),
+        )
+
+        repo.adoptNewDevice(mac)
+
+        val device = requireNotNull(db.deviceDao().find(mac))
+        assertNull(device.householdId)
+        assertFalse(device.pendingRoomPatch)
+    }
+
+    @Test
+    fun `moving a device to another household patches target and clears the old room`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        seedSecondFamily()
+        val familyId = seedOwnDevice()
+        val secondId = requireNotNull(db.householdDao().findByRemoteId(FAMILY_2)).id
+
+        val confirmed = repo.moveDeviceToHousehold(OWN_DEVICE, FAMILY_2)
+
+        assertTrue(confirmed)
+        val local = requireNotNull(db.deviceDao().find(OWN_DEVICE))
+        assertEquals(secondId, local.householdId)
+        assertNull(local.roomId)
+        assertFalse(local.pendingRoomPatch)
+        assertEquals("", remote.patched.last().roomRemoteId)
+        assertEquals(FAMILY_2, remote.patched.last().householdRemoteId)
+        assertEquals(familyId, db.householdDao().findByRemoteId(FAMILY)?.id)
+    }
+
+    @Test
+    fun `moving a device while offline keeps the local household and retries later`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        seedSecondFamily()
+        seedOwnDevice()
+        val secondId = requireNotNull(db.householdDao().findByRemoteId(FAMILY_2)).id
+
+        remote.offline = true
+        val confirmed = repo.moveDeviceToHousehold(OWN_DEVICE, FAMILY_2)
+
+        assertFalse(confirmed)
+        val pending = requireNotNull(db.deviceDao().find(OWN_DEVICE))
+        assertEquals(secondId, pending.householdId)
+        assertTrue(pending.pendingRoomPatch)
+        assertEquals(FAMILY_2, pending.pendingHouseholdRemoteId)
+
+        // 恢复网络后下一轮同步补报，设备仍留在目标家庭且 pending 清空。
+        remote.offline = false
+        repo.syncAll()
+        val synced = requireNotNull(db.deviceDao().find(OWN_DEVICE))
+        assertEquals(secondId, synced.householdId)
+        assertFalse(synced.pendingRoomPatch)
+        assertEquals(FAMILY_2, remote.patched.last().householdRemoteId)
+    }
+
+    @Test
+    fun `a rejected cross household move rolls back to the previous household`() = runBlocking {
+        seedFamilyWithSharedDevice()
+        seedSecondFamily()
+        val familyId = seedOwnDevice()
+        val roomId = requireNotNull(db.roomDao().findByRemoteId("r-1")).id
+
+        remote.patchFailure = HouseholdForbiddenException()
+        try {
+            repo.moveDeviceToHousehold(OWN_DEVICE, FAMILY_2)
+            fail("403 应抛出 HouseholdForbiddenException")
+        } catch (expected: HouseholdForbiddenException) {
+            // 预期：仓库已回读原家庭并撤销乐观归属。
+        }
+
+        val local = requireNotNull(db.deviceDao().find(OWN_DEVICE))
+        assertEquals(familyId, local.householdId)
+        assertFalse(local.pendingRoomPatch)
+        assertEquals(roomId, local.roomId)
+    }
+
+    /** 增加第二个非个人家庭，用于跨家庭迁移。 */
+    private suspend fun seedSecondFamily() {
+        remote.householdRows[FAMILY_2] = snapshot(FAMILY_2, "二家", personal = false, members = 1)
+        remote.rooms[FAMILY_2] = mutableListOf(
+            HouseholdRoom("s-1", FAMILY_2, "书房", 0, NOW),
+        )
+    }
+
+    /** 在 FAMILY 里插入一台本机自己的设备（已同步、在 r-1 房间），并切到该家庭。 */
+    private suspend fun seedOwnDevice(): Long {
+        val familyRow = requireNotNull(db.householdDao().findByRemoteId(FAMILY))
+        val roomId = db.roomDao().findByRemoteId("r-1")?.id
+        db.deviceDao().insertOrUpdate(
+            DeviceEntity(
+                mac = OWN_DEVICE,
+                name = "我的设备",
+                lastRssi = -40,
+                lastSeenTimestamp = NOW,
+                id = OWN_DEVICE,
+                platform = "android",
+                externalId = OWN_DEVICE,
+                updatedAt = NOW,
+                deletedAt = null,
+                syncState = "synced",
+                householdId = familyRow.id,
+                roomId = roomId,
+                remoteRoomId = "r-1",
+            ),
+        )
+        remote.devices += RemoteDeviceRef(
+            platform = "android",
+            externalId = OWN_DEVICE,
+            householdRemoteId = FAMILY,
+            roomRemoteId = "r-1",
+            updatedAt = NOW,
+        )
+        repo.syncAll()
+        repo.switchHousehold(FAMILY)
+        return familyRow.id
+    }
+
     private suspend fun seedFamilyWithSharedDevice() {
         remote.householdRows[PERSONAL] = snapshot(PERSONAL, "我的家", personal = true, members = 1)
         remote.householdRows[FAMILY] = snapshot(FAMILY, "全家", personal = false, members = 2)
@@ -257,8 +421,10 @@ class HouseholdRepositoryTest {
         val leftHouseholds = mutableListOf<String>()
         val deletedHouseholds = mutableListOf<String>()
         val transfers = mutableListOf<String>()
+        val patched = mutableListOf<PatchCall>()
         var conflictOnReorder = false
         var offline = false
+        var patchFailure: Throwable? = null
         var lastReorder: List<String>? = null
         var onRemoveMember: (String) -> Unit = {}
 
@@ -372,13 +538,25 @@ class HouseholdRepositoryTest {
             externalId: String,
             roomRemoteId: String,
             householdRemoteId: String?,
-        ): RemoteDeviceRef = RemoteDeviceRef(
-            platform = platform,
-            externalId = externalId,
-            householdRemoteId = householdRemoteId,
-            roomRemoteId = roomRemoteId.ifEmpty { null },
-            updatedAt = NOW,
-        )
+        ): RemoteDeviceRef {
+            failIfOffline()
+            patchFailure?.let { throw it }
+            patched += PatchCall(platform, externalId, roomRemoteId, householdRemoteId)
+            val existing = devices.firstOrNull {
+                it.platform == platform && it.externalId == externalId
+            }
+            val effectiveHousehold = householdRemoteId ?: existing?.householdRemoteId
+            devices.removeAll { it.platform == platform && it.externalId == externalId }
+            val ref = RemoteDeviceRef(
+                platform = platform,
+                externalId = externalId,
+                householdRemoteId = effectiveHousehold,
+                roomRemoteId = roomRemoteId.ifEmpty { null },
+                updatedAt = NOW,
+            )
+            if (effectiveHousehold != null) devices += ref
+            return ref
+        }
 
         private fun failIfOffline() {
             if (offline) throw IOException("offline")
@@ -396,10 +574,19 @@ class HouseholdRepositoryTest {
         )
     }
 
+    private data class PatchCall(
+        val platform: String,
+        val externalId: String,
+        val roomRemoteId: String,
+        val householdRemoteId: String?,
+    )
+
     private companion object {
         const val PERSONAL = "h-personal"
         const val FAMILY = "h-family"
+        const val FAMILY_2 = "h-family-2"
         const val MEMBER_DEVICE = "AA:BB:CC:00:00:99"
+        const val OWN_DEVICE = "AA:BB:CC:00:00:01"
         const val NOW = 1_760_000_000_000L
     }
 }

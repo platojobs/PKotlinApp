@@ -29,6 +29,7 @@ import com.platojobs.pkotlinapp.data.prefs.DeviceSortMode
 import com.platojobs.pkotlinapp.databinding.FragmentHomeBinding
 import com.platojobs.pkotlinapp.diagnostics.StartupDiagnostics
 import com.platojobs.pkotlinapp.diagnostics.StartupStage
+import com.platojobs.pkotlinapp.domain.household.Household
 import com.platojobs.pkotlinapp.domain.household.householdRolePermissions
 import com.platojobs.pkotlinapp.domain.model.Device
 import com.platojobs.pkotlinapp.domain.model.UNKNOWN_RSSI
@@ -498,7 +499,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             setOnClickListener { onClick() }
         }
 
-    /** 长按设备卡片：选择目标房间；首项为「未分配」用于移出房间。 */
+    /** 长按设备卡片：选择目标房间；首项为「未分配」用于移出房间，另有「移入家庭」入口。 */
     private fun showRoomPicker(device: Device) {
         if (!device.canEditRoom) {
             toast(getString(R.string.household_shared_device_readonly))
@@ -507,7 +508,11 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
         val rooms = lastState.rooms
         val labels = mutableListOf(getString(R.string.room_unassigned))
         labels += rooms.map { it.name }
-        MaterialAlertDialogBuilder(requireContext())
+        // 目标家庭 = 除当前家庭外的其他家庭（含个人家庭）。
+        val targets = lastState.households.filter {
+            it.remoteId != lastState.currentHousehold?.remoteId
+        }
+        val builder = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.room_pick_title)
             .setItems(labels.toTypedArray()) { _, which ->
                 val target = rooms.getOrNull(which - 1)
@@ -516,6 +521,23 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                     if (target == null) getString(R.string.room_moved_unassigned)
                     else getString(R.string.room_moved_to, target.name),
                 )
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+        if (targets.isNotEmpty()) {
+            builder.setNeutralButton(R.string.household_move_into) { _, _ ->
+                showHouseholdPicker(device, targets)
+            }
+        }
+        builder.show()
+    }
+
+    /** 跨家庭迁移：选择目标家庭后由 ViewModel 提示成功/离线排队/可读失败。 */
+    private fun showHouseholdPicker(device: Device, targets: List<Household>) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.household_move_pick_title)
+            .setItems(targets.map { it.name }.toTypedArray()) { _, which ->
+                val target = targets[which]
+                viewModel.moveDeviceToHousehold(device.mac, target.remoteId, target.name)
             }
             .setNegativeButton(R.string.action_cancel, null)
             .show()

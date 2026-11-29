@@ -148,6 +148,14 @@ class DeviceAliasPersistenceTest {
 
         override suspend fun finishRoomPatch(mac: String) = Unit
 
+        override suspend fun queueHouseholdMove(
+            mac: String,
+            householdId: Long,
+            householdRemoteId: String,
+        ) = Unit
+
+        override suspend fun restoreHousehold(mac: String, householdId: Long?) = Unit
+
         override suspend fun applyServerMeta(
             mac: String,
             householdId: Long?,

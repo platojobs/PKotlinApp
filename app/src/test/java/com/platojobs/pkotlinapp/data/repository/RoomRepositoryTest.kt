@@ -235,6 +235,34 @@ class RoomRepositoryTest {
         override suspend fun pendingRoomPatches(): List<DeviceEntity> =
             rows.values.filter { it.pendingRoomPatch }
 
+        override suspend fun queueHouseholdMove(
+            mac: String,
+            householdId: Long,
+            householdRemoteId: String,
+        ) {
+            rows[mac]?.let {
+                rows[mac] = it.copy(
+                    householdId = householdId,
+                    roomId = null,
+                    remoteRoomId = null,
+                    pendingRoomPatch = true,
+                    pendingRoomLocalId = null,
+                    pendingHouseholdRemoteId = householdRemoteId,
+                )
+            }
+        }
+
+        override suspend fun restoreHousehold(mac: String, householdId: Long?) {
+            rows[mac]?.let {
+                rows[mac] = it.copy(
+                    householdId = householdId,
+                    pendingRoomPatch = false,
+                    pendingRoomLocalId = null,
+                    pendingHouseholdRemoteId = null,
+                )
+            }
+        }
+
         override suspend fun finishRoomPatch(mac: String) {
             rows[mac]?.let {
                 rows[mac] = it.copy(

@@ -57,6 +57,13 @@ class RoomSyncLocalStore(
                 createdAt = existing?.createdAt?.takeIf { it > 0 }
                     ?: System.currentTimeMillis(),
                 roomId = existing?.roomId,
+                // push/拉取只负责设备本身的 LWW 字段；家庭/房间归属由 /my/devices PATCH
+                // 与家庭同步维护，不能被服务端设备快照抹掉（否则跨家庭迁移会在 push 后丢失）。
+                householdId = existing?.householdId,
+                remoteRoomId = existing?.remoteRoomId,
+                pendingRoomPatch = existing?.pendingRoomPatch == true,
+                pendingRoomLocalId = existing?.pendingRoomLocalId,
+                pendingHouseholdRemoteId = existing?.pendingHouseholdRemoteId,
             ),
         )
     }
@@ -101,7 +108,16 @@ private fun DeviceEntity.toSyncRecord() = SyncRecord(
     lastSeenAt = lastSeenAt,
 )
 
-private fun SyncRecord.toEntity(macOverride: String? = null, createdAt: Long = 0L, roomId: Long? = null): DeviceEntity {
+private fun SyncRecord.toEntity(
+    macOverride: String? = null,
+    createdAt: Long = 0L,
+    roomId: Long? = null,
+    householdId: Long? = null,
+    remoteRoomId: String? = null,
+    pendingRoomPatch: Boolean = false,
+    pendingRoomLocalId: Long? = null,
+    pendingHouseholdRemoteId: String? = null,
+): DeviceEntity {
     val normalized = if (platform == PLATFORM_ANDROID) {
         normalizeExternalId(externalId)
     } else {
@@ -133,5 +149,10 @@ private fun SyncRecord.toEntity(macOverride: String? = null, createdAt: Long = 0
         lastSeenAt = lastSeenAt,
         createdAt = createdAt,
         roomId = roomId,
+        householdId = householdId,
+        remoteRoomId = remoteRoomId,
+        pendingRoomPatch = pendingRoomPatch,
+        pendingRoomLocalId = pendingRoomLocalId,
+        pendingHouseholdRemoteId = pendingHouseholdRemoteId,
     )
 }

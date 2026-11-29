@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +78,40 @@ class RoomSyncLocalStorePresenceTest {
         store.replaceWithServer(record(hasLastSeenAt = true, lastSeenAt = FRESH))
 
         assertEquals(FRESH, localLastSeenAt())
+    }
+
+    @Test
+    fun `replaceWithServer keeps household assignment and the pending patch`() = runBlocking {
+        // 家庭/房间归属由 /my/devices PATCH 维护：设备 push/拉取不能把它抹掉，
+        // 否则跨家庭迁移会在 push 成功后丢失目标家庭。
+        db.deviceDao().insertOrUpdate(
+            DeviceEntity(
+                mac = MAC,
+                name = "设备",
+                lastRssi = -60,
+                lastSeenTimestamp = NOW - 60_000,
+                id = MAC,
+                platform = "android",
+                externalId = MAC,
+                updatedAt = NOW - 30_000,
+                deletedAt = null,
+                syncState = "synced",
+                householdId = 7L,
+                remoteRoomId = "r-1",
+                pendingRoomPatch = true,
+                pendingRoomLocalId = 3L,
+                pendingHouseholdRemoteId = "h-2",
+            ),
+        )
+
+        store.replaceWithServer(record(hasLastSeenAt = true, lastSeenAt = FRESH))
+
+        val local = requireNotNull(db.deviceDao().findByExternalId(MAC))
+        assertEquals(7L, local.householdId)
+        assertEquals("r-1", local.remoteRoomId)
+        assertTrue(local.pendingRoomPatch)
+        assertEquals(3L, local.pendingRoomLocalId)
+        assertEquals("h-2", local.pendingHouseholdRemoteId)
     }
 
     @Test

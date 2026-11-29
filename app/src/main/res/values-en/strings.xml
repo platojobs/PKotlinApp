@@ -976,4 +976,8 @@
     <string name="room_a11y_header">%1$s, %2$s</string>
     <string name="room_moved_to">Moved to “%1$s”</string>
     <string name="room_moved_unassigned">Moved out of room to Unassigned</string>
+    <string name="household_move_into">Move to household</string>
+    <string name="household_move_pick_title">Move to which household?</string>
+    <string name="household_move_done">Moved to “%1$s”</string>
+    <string name="household_move_queued">Moved to “%1$s”; it will take effect after sync</string>
 </resources>

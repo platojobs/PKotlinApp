@@ -492,6 +492,26 @@ class HomeViewModel(
         }
     }
 
+    /** 跨家庭迁移：成功后设备从当前家庭的首页消失，出现在目标家庭。 */
+    fun moveDeviceToHousehold(mac: String, targetRemoteId: String, targetName: String) {
+        viewModelScope.launch {
+            runCatching { householdRepository.moveDeviceToHousehold(mac, targetRemoteId) }
+                .onSuccess { confirmed ->
+                    _householdMessages.tryEmit(
+                        context.getString(
+                            if (confirmed) {
+                                R.string.household_move_done
+                            } else {
+                                R.string.household_move_queued
+                            },
+                            targetName,
+                        ),
+                    )
+                }
+                .onFailure(::emitHouseholdError)
+        }
+    }
+
     /** 首页家庭切换：多于一个家庭时可见，切换后按该家庭拉取房间与设备。 */
     fun switchHousehold(remoteId: String) {
         viewModelScope.launch { householdRepository.switchHousehold(remoteId) }
@@ -781,6 +801,9 @@ class HomeViewModel(
                         lastSeenTimestamp = now,
                     ),
                 )
+                // 共享家庭里新保存的设备自动归当前家庭，不再落「未归属」；
+                // 首次归属后此调用在后续扫描中直接 no-op。
+                runCatching { householdRepository.adoptNewDevice(device.mac) }
                 runCatching { syncScheduler.schedule() }
             }
         }

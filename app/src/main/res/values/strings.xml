@@ -987,4 +987,8 @@
     <string name="room_a11y_header">%1$s，%2$s</string>
     <string name="room_moved_to">已移动到「%1$s」</string>
     <string name="room_moved_unassigned">已移出房间，回到未分配</string>
+    <string name="household_move_into">移入家庭</string>
+    <string name="household_move_pick_title">移入哪个家庭</string>
+    <string name="household_move_done">已移入「%1$s」</string>
+    <string name="household_move_queued">已移入「%1$s」，同步后生效</string>
 </resources>

@@ -87,6 +87,8 @@ class DeviceRepositoryImpl(
                 pendingHouseholdRemoteId =
                     existing?.pendingHouseholdRemoteId ?: device.pendingHouseholdRemoteId,
                 shared = existing?.shared ?: device.shared,
+                // 服务端只读归属：扫描/编辑不得把已知 ownerUserId 清空。
+                ownerUserId = device.ownerUserId ?: existing?.ownerUserId,
                 // 待解绑只由 markPendingDelete 置位；扫描/编辑不得把它清掉。
                 pendingDelete = existing?.pendingDelete == true,
                 deviceType = device.deviceType ?: existing?.deviceType,
@@ -576,6 +578,7 @@ private fun DeviceEntity.toDomain() = Device(
     householdId = householdId,
     remoteRoomId = remoteRoomId,
     shared = shared,
+    ownerUserId = ownerUserId,
     pendingRoomPatch = pendingRoomPatch,
     markedAt = markedAt,
     lastSeenAt = lastSeenAt,
@@ -612,6 +615,7 @@ private fun Device.toEntity(
     pendingRoomLocalId = pendingRoomLocalId,
     pendingHouseholdRemoteId = pendingHouseholdRemoteId,
     shared = shared,
+    ownerUserId = ownerUserId,
     markedAt = markedAt,
     markedAtDirty = markedAtDirty,
     lastSeenAt = lastSeenAt,

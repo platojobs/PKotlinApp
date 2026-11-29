@@ -501,7 +501,8 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
 
     /** 长按设备卡片：选择目标房间；首项为「未分配」用于移出房间，另有「移入家庭」入口。 */
     private fun showRoomPicker(device: Device) {
-        if (!device.canEditRoom) {
+        // 只用服务端 ownerUserId 判断归属，不再看本机 shared 标记。
+        if (!device.isOwnedBy(viewModel.currentUserId())) {
             toast(getString(R.string.household_shared_device_readonly))
             return
         }

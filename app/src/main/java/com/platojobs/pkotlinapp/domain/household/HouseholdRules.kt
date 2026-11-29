@@ -141,7 +141,7 @@ fun householdRolePermissions(role: HouseholdRole): HouseholdRolePermissions {
         manageHousehold = owner,
         manageRooms = owner,
         manageMembers = owner,
-        // 设备级操作对两种角色都开放；共享设备只读由 Device.canEditRoom 单独约束。
+        // 设备级操作对两种角色都开放；他人设备只读由 ownerUserId 单独约束。
         moveOwnDevices = true,
         useSharedDevices = true,
     )

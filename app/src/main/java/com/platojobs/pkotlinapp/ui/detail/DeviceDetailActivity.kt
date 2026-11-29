@@ -232,10 +232,10 @@ class DeviceDetailActivity : AppCompatActivity() {
                     viewModel.collectionStatus.collect { status -> renderCollectionStatus(status) }
                 }
                 launch {
-                    viewModel.shared.collect { shared ->
-                        // 共享设备不能由本人解绑，服务端会 404。
+                    viewModel.readOnly.collect { readOnly ->
+                        // 他人设备不能由本人解绑，服务端会 404。
                         binding.removeDeviceButton.visibility =
-                            if (shared) View.GONE else View.VISIBLE
+                            if (readOnly) View.GONE else View.VISIBLE
                     }
                 }
                 launch {
@@ -490,7 +490,7 @@ class DeviceDetailActivity : AppCompatActivity() {
 
     /** 解绑后本机记录一并删除；设备再次上报时可重新加回，因此用普通确认而非恐吓式文案。 */
     private fun confirmRemoveDevice() {
-        if (viewModel.shared.value) return
+        if (viewModel.readOnly.value) return
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.device_remove_title)
             .setMessage(R.string.device_remove_message)

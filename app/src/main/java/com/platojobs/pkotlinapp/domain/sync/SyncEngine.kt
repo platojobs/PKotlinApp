@@ -52,6 +52,11 @@ data class SyncRecord(
      * [true] 且 [lastSeenAt] 为 null 表示服务端明确「从未上报」，必须清空本地值。
      */
     val hasLastSeenAt: Boolean = false,
+    /**
+     * 服务端只读的设备归属（openapi 0.23.0）：本人设备=当前 userId，共享设备=对方 userId。
+     * 客户端只用来判断可编辑性，**不参与 push**；删除 tombstone 也保留该值。
+     */
+    val ownerUserId: String? = null,
 )
 
 data class SyncPullPage(
@@ -238,6 +243,8 @@ class SyncEngine(
         lastStructuralChanges = page.structuralChanges
         page.changes.forEach { change ->
             if (change.deletedAt != null) {
+                // 删除快照同样携带 ownerUserId：归属仅用于确认这段 tombstone 属于谁，
+                // 本地清理不区分 owner —— 设备在服务端已不存在，本人或共享行都应移除。
                 // 服务端墓碑只有在本地没有「更新的 pending 版本」时才生效，
                 // 避免全量重拉把尚未上传的本机修改丢掉。
                 val localRecord = local.findActive(change.externalId)

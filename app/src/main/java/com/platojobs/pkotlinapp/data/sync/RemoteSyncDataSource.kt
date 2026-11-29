@@ -303,6 +303,8 @@ class RemoteSyncDataSource(
         val response = api.anonymousLogin()
         val token = response.token?.takeIf { it.isNotBlank() } ?: return null
         tokenStore.saveSession(token, Rfc3339.parse(response.expiresAt))
+        // userId 与 token 同属一个会话：后续用 ownerUserId == userId 判断设备归属。
+        response.userId?.takeIf { it.isNotBlank() }?.let(tokenStore::saveUserId)
         onSessionReady()
         return token
     }
@@ -410,6 +412,8 @@ internal fun SyncDeviceDto.toDomain(): SyncRecord? {
         markedAtDirty = markReported,
         lastSeenAt = serverLastSeenAt,
         hasLastSeenAt = lastSeenField != null,
+        // 只读归属：本人设备=当前 userId，共享设备=对方 userId；随设备变化与删除快照一起下发。
+        ownerUserId = ownerUserId?.takeIf { it.isNotBlank() },
     )
 }
 

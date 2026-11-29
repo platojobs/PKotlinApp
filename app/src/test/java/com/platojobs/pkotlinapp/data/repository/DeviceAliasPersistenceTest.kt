@@ -130,6 +130,10 @@ class DeviceAliasPersistenceTest {
             rows[mac]?.let { rows[mac] = it.copy(roomId = roomId) }
         }
 
+        override suspend fun applyOwnership(mac: String, ownerUserId: String, shared: Boolean) {
+            rows[mac]?.let { rows[mac] = it.copy(ownerUserId = ownerUserId, shared = shared) }
+        }
+
         override suspend fun clearRoomAssignments(roomId: Long) {
             rows.values.filter { it.roomId == roomId }.forEach {
                 rows[it.mac] = it.copy(roomId = null)

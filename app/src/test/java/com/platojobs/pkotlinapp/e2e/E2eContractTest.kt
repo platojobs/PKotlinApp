@@ -1236,6 +1236,27 @@ class E2eContractTest {
             )
             assertEquals(200, result.code)
         }
+        step("household: forged ownerUserId in push is ignored by the server") {
+            val forgedDevice = run {
+                val suffix = UUID.randomUUID().toString().replace("-", "").take(6).chunked(2)
+                    .joinToString(":") { it.uppercase() }
+                "AA:BB:CC:$suffix"
+            }
+            val forgedId = UUID.randomUUID().toString()
+            val result = post(
+                "/sync/push",
+                """{"clientId":"e2e-forged-owner","devices":[{"id":"$forgedId",""" +
+                    """"platform":"android","externalId":"$forgedDevice",""" +
+                    """"mac":"${forgedDevice.lowercase()}",""" +
+                    """"updatedAt":"${Rfc3339.format(System.currentTimeMillis() - 5_000)}",""" +
+                    """"ownerUserId":"${UUID.randomUUID()}"}]}""",
+                user.token,
+            )
+            assertEquals("body=${result.body}", 200, result.code)
+            // 服务端只读：上报的 ownerUserId 被忽略，真实归属仍是当前账号。
+            val device = parseMap(get("/my/devices/android/$forgedDevice", user.token).body)
+            assertEquals(user.userId, device["ownerUserId"])
+        }
         val householdId = captureStep("household: owner creates a household") {
             val result = post("/households", """{"name":"e2e-home"}""", user.token)
             assertEquals(201, result.code)
@@ -1262,6 +1283,8 @@ class E2eContractTest {
             val device = parseMap(result.body)
             assertEquals(householdId, device["householdId"])
             assertEquals(roomId, device["roomId"])
+            // 本人设备归属等于自己（单设备返回路径）。
+            assertEquals(user.userId, device["ownerUserId"])
         }
 
         val inviteCode = captureStep("household: owner issues an 8-char one-time invitation") {
@@ -1292,6 +1315,8 @@ class E2eContractTest {
                 ?: error("member cannot see owner device")
             assertEquals(householdId, device["householdId"])
             assertEquals(roomId, device["roomId"])
+            // 共享家庭成员设备：ownerUserId 是对方（设备 owner），不是当前成员。
+            assertEquals(user.userId, device["ownerUserId"])
         }
 
         step("household: owner sees owner and member roles") {

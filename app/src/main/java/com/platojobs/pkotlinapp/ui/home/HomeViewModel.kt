@@ -173,6 +173,9 @@ class HomeViewModel(
     private val unknownDeviceName: String,
 ) : ViewModel() {
 
+    /** 当前账号 userId：设备可编辑性只看 ownerUserId 与它的比较结果。 */
+    fun currentUserId(): String? = householdRepository.currentUserId()
+
     private val _scanResults = MutableStateFlow<List<ScannedDevice>>(emptyList())
     val scanResults: StateFlow<List<ScannedDevice>> = _scanResults.asStateFlow()
 

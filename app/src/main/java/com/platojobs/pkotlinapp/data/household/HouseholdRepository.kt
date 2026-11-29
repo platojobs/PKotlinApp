@@ -6,6 +6,7 @@ import com.platojobs.pkotlinapp.data.local.HouseholdDao
 import com.platojobs.pkotlinapp.data.local.HouseholdEntity
 import com.platojobs.pkotlinapp.data.local.RoomDao
 import com.platojobs.pkotlinapp.data.local.RoomEntity
+import com.platojobs.pkotlinapp.data.local.isOwnedBy
 import com.platojobs.pkotlinapp.data.remote.ApiErrorCodes
 import com.platojobs.pkotlinapp.data.sync.SyncPrefs
 import com.platojobs.pkotlinapp.domain.household.Household
@@ -26,6 +27,8 @@ import com.platojobs.pkotlinapp.domain.household.RoomSetMismatchException
 import com.platojobs.pkotlinapp.domain.household.chooseCurrentHousehold
 import com.platojobs.pkotlinapp.domain.household.classifyHouseholdError
 import com.platojobs.pkotlinapp.domain.household.planRoomMerge
+import com.platojobs.pkotlinapp.domain.model.PLATFORM_ANDROID
+import com.platojobs.pkotlinapp.domain.model.normalizeExternalId
 import com.platojobs.pkotlinapp.domain.sync.StructuralChange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -57,6 +60,10 @@ class HouseholdRepository(
     private val prefs: SyncPrefs,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 当前账号 userId；设备归属统一按 `ownerUserId == viewerUserId` 判断。 */
+    private val viewerUserId: () -> String? = { null },
+    /** 旧会话尚未持久化 userId：首次家庭同步用个人家庭的 ownerUserId 回填。 */
+    private val onUserIdResolved: (String) -> Unit = {},
 ) : HouseholdSyncer {
 
     private val mutex = Mutex()
@@ -86,6 +93,9 @@ class HouseholdRepository(
     override suspend fun onSync() {
         syncAll()
     }
+
+    /** 当前账号 userId；设备可编辑性由 `ownerUserId == currentUserId()` 决定。 */
+    fun currentUserId(): String? = viewerUserId()
 
     /**
      * 应用 change_log 家庭/房间结构变更（后端 v0.15.0）。
@@ -189,6 +199,7 @@ class HouseholdRepository(
         return try {
             val snapshots = remote.listHouseholds()
             persistHouseholds(snapshots)
+            resolveViewerUserId(snapshots)
             val chosen = chooseCurrentHousehold(snapshots, prefs.currentHouseholdRemoteId)
             setCurrentRemoteId(chosen?.remoteId)
             val row = chosen?.let { householdDao.findByRemoteId(it.remoteId) } ?: return false
@@ -236,6 +247,7 @@ class HouseholdRepository(
         return try {
             val snapshots = remote.listHouseholds()
             persistHouseholds(snapshots)
+            resolveViewerUserId(snapshots)
             val chosen = chooseCurrentHousehold(snapshots, prefs.currentHouseholdRemoteId)
             setCurrentRemoteId(chosen?.remoteId)
             _status.value = _status.value.copy(syncing = false, synced = true, lastSyncAt = clock())
@@ -528,7 +540,8 @@ class HouseholdRepository(
      */
     suspend fun moveDeviceToRoom(mac: String, roomLocalId: Long?) {
         val device = deviceDao.find(mac) ?: return
-        if (device.shared) throw HouseholdNotFoundException()
+        // 唯一判据：ownerUserId 不等于当前 userId 即为他人设备（只读）。
+        if (!device.isOwnedBy(viewerUserId())) throw HouseholdNotFoundException()
         val current = currentRow()
         val room = if (roomLocalId != null) roomDao.find(roomLocalId) else null
         deviceDao.queueRoomAssignment(
@@ -550,7 +563,7 @@ class HouseholdRepository(
         val current = currentRow() ?: return
         if (current.isPersonal) return
         val device = deviceDao.find(mac) ?: return
-        if (device.shared || device.householdId != null) return
+        if (!device.isOwnedBy(viewerUserId()) || device.householdId != null) return
         deviceDao.queueHouseholdMove(mac, current.id, current.remoteId)
     }
 
@@ -565,7 +578,7 @@ class HouseholdRepository(
     suspend fun moveDeviceToHousehold(mac: String, targetRemoteId: String): Boolean = mutex.withLock {
         val target = householdDao.findByRemoteId(targetRemoteId) ?: throw HouseholdNotFoundException()
         val device = deviceDao.find(mac) ?: throw HouseholdNotFoundException()
-        if (device.shared) throw HouseholdNotFoundException()
+        if (!device.isOwnedBy(viewerUserId())) throw HouseholdNotFoundException()
         if (device.householdId == target.id) return@withLock true
         val previousHouseholdId = device.householdId
         val current = currentRow()
@@ -682,17 +695,23 @@ class HouseholdRepository(
             if (ref.householdRemoteId == null && !row.isPersonal) return@forEach
             val roomLocalId = ref.roomRemoteId?.let { remoteRooms[it] }
             val existing = localByKey[keyOf(ref.platform, ref.externalId)]
+            // 归属只看服务端 ownerUserId；shared 只是派生出来供清理使用的缓存。
+            val sharedWithMe = isSharedWithViewer(ref.ownerUserId)
             if (existing == null) {
-                // 其他家庭成员共享的设备：以真实服务端数据展示，只读且不参与 push。
-                val mac = sharedMac(ref.platform, ref.externalId)
-                seenSharedMacs += mac
+                // 本机没有扫描记录也要按服务端数据落库：本人设备可编辑，共享设备只读。
+                val mac = if (sharedWithMe) {
+                    sharedMac(ref.platform, ref.externalId)
+                } else {
+                    remoteMac(ref.platform, ref.externalId)
+                }
+                if (sharedWithMe) seenSharedMacs += mac
                 val timestamp = ref.updatedAt.takeIf { it > 0 } ?: clock()
                 deviceDao.insertOrUpdate(
                     DeviceEntity(
                         mac = mac,
-                        name = ref.alias ?: "共享设备",
+                        name = ref.alias ?: if (sharedWithMe) "共享设备" else "",
                         lastRssi = 0,
-                        // 本机从未扫描过共享设备，不拿 updatedAt 冒充心跳。
+                        // 本机从未扫描过该设备，不拿 updatedAt 冒充心跳。
                         lastSeenTimestamp = 0L,
                         id = ref.externalId,
                         platform = ref.platform,
@@ -704,11 +723,16 @@ class HouseholdRepository(
                         householdId = row.id,
                         remoteRoomId = ref.roomRemoteId,
                         roomId = roomLocalId,
-                        shared = true,
+                        shared = sharedWithMe,
+                        ownerUserId = ref.ownerUserId,
                         lastSeenAt = ref.lastSeenAt,
                     ),
                 )
             } else {
+                if (ref.ownerUserId != null) {
+                    deviceDao.applyOwnership(existing.mac, ref.ownerUserId, sharedWithMe)
+                }
+                if (sharedWithMe) seenSharedMacs += existing.mac
                 deviceDao.applyServerMeta(existing.mac, row.id, ref.roomRemoteId, roomLocalId)
                 // 只读心跳：单独写列，不置脏、不推进 updatedAt；字段缺失时保留本地值。
                 if (ref.hasLastSeenAt) {
@@ -723,10 +747,32 @@ class HouseholdRepository(
         if (staleShared.isNotEmpty()) deviceDao.deleteByMacs(staleShared)
     }
 
+    /**
+     * 旧会话尚未持久化 userId 时，用个人家庭的 ownerUserId 回填。
+     * 个人家庭的 owner 就是当前账号，不引入第二套身份来源。
+     */
+    private fun resolveViewerUserId(snapshots: List<HouseholdSnapshot>) {
+        if (viewerUserId() != null) return
+        val personalOwner = snapshots.firstOrNull { it.isPersonal }
+            ?.ownerUserId
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        onUserIdResolved(personalOwner)
+    }
+
+    /**
+     * 是否他人设备：`ownerUserId != 当前 userId`。
+     * 归属字段缺失（旧后端/本机扫描）不算共享；userId 尚未解析时不擅自标记共享。
+     */
+    private fun isSharedWithViewer(ownerUserId: String?): Boolean {
+        val viewer = viewerUserId() ?: return false
+        return ownerUserId != null && ownerUserId != viewer
+    }
+
     private suspend fun flushPendingPatches(row: HouseholdEntity?): Throwable? {
         var firstError: Throwable? = null
         deviceDao.pendingRoomPatches().forEach { device ->
-            if (device.shared) {
+            if (!device.isOwnedBy(viewerUserId())) {
                 deviceDao.finishRoomPatch(device.mac)
                 return@forEach
             }
@@ -876,4 +922,12 @@ class HouseholdRepository(
 
     private fun sharedMac(platform: String, externalId: String) =
         "shared:${platform.lowercase()}:$externalId"
+
+    /** 本人设备在「本机从未扫描过」时使用的本地主键；Android 直接复用规范化 MAC。 */
+    private fun remoteMac(platform: String, externalId: String): String =
+        if (platform.equals(PLATFORM_ANDROID, ignoreCase = true)) {
+            normalizeExternalId(externalId)
+        } else {
+            "remote:${platform.lowercase()}:$externalId"
+        }
 }

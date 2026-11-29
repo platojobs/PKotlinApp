@@ -60,6 +60,8 @@ class AccountService(
         require(PairingCodeFormat.isValid(code)) { "配对码必须是 8 位有效字符" }
         val account = remote.claim(code)
         tokenStore.saveSession(account.token, account.expiresAt.takeIf { it > 0 })
+        // 恢复的是原账号：userId 同步落盘，设备归属判断随之回到该账号。
+        tokenStore.saveUserId(account.userId)
         // 恢复原账号成功：解除重新登录态，后续请求不再被拦截。
         tokenStore.setReloginRequired(false)
         cursorStore.cursor = null

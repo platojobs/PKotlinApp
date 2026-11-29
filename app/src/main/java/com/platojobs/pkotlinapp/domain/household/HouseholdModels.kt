@@ -107,6 +107,8 @@ data class RemoteDeviceRef(
     val lastSeenAt: Long? = null,
     /** 服务端是否携带了 `lastSeenAt` 字段：false=老后端缺省，保留本地值。 */
     val hasLastSeenAt: Boolean = false,
+    /** 服务端只读归属（openapi 0.23.0）：本人设备=当前 userId，共享设备=对方 userId。 */
+    val ownerUserId: String? = null,
 )
 
 data class HouseholdSyncStatus(
@@ -215,4 +217,9 @@ data class HouseholdSnapshot(
     val createdAt: Long,
     /** 服务端统计的房间数（openapi 0.9.0 起）。 */
     val roomCount: Int = 0,
+    /**
+     * 家庭 owner 的 userId（openapi 0.23.0 口径同 UserDevice.ownerUserId）。
+     * 个人家庭的 owner 即当前账号，用于旧会话回填本地 userId。
+     */
+    val ownerUserId: String? = null,
 )

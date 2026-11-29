@@ -37,7 +37,11 @@ interface DeviceDao {
     @Query("DELETE FROM devices WHERE mac = :mac")
     suspend fun delete(mac: String)
 
-    /** 软删除：保留 tombstone 等待推送，UI 通过 deletedAt IS NULL 过滤。 */
+    /**
+     * 软删除：保留 tombstone 等待推送，UI 通过 deletedAt IS NULL 过滤。
+     * 只改 deletedAt/updatedAt/syncState，**不动 ownerUserId**：归属随 tombstone 保留，
+     * 推送后物理删除时该行已不再展示，也不需要把归属清成 empty。
+     */
     @Query(
         "UPDATE devices SET deletedAt = :timestamp, updatedAt = :timestamp, " +
             "syncState = 'pending' WHERE mac = :mac",
@@ -121,6 +125,13 @@ interface DeviceDao {
             "WHERE mac = :mac",
     )
     suspend fun applyServerMeta(mac: String, householdId: Long?, remoteRoomId: String?, roomId: Long?)
+
+    /**
+     * 写入服务端只读的设备归属，并同步派生展示用的 shared 标记。
+     * 只有服务端明确返回 ownerUserId 时才调用；旧后端缺省时保留本地值。
+     */
+    @Query("UPDATE devices SET ownerUserId = :ownerUserId, shared = :shared WHERE mac = :mac")
+    suspend fun applyOwnership(mac: String, ownerUserId: String, shared: Boolean)
 
     @Query("SELECT * FROM devices WHERE shared = 1 AND householdId = :householdId")
     suspend fun sharedDevicesForHousehold(householdId: Long): List<DeviceEntity>

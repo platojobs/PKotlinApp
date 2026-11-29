@@ -49,8 +49,10 @@ data class DeviceEntity(
     val pendingRoomLocalId: Long? = null,
     // 待上报的家庭 UUID；null 表示不带 householdId 字段。
     val pendingHouseholdRemoteId: String? = null,
-    // 是否为其他家庭成员共享的设备（只读，不参与 push）。
+    // 是否为其他家庭成员共享的设备：只作展示/清理缓存，权限由 ownerUserId 判断。
     @ColumnInfo(defaultValue = "0") val shared: Boolean = false,
+    // 服务端只读的设备归属（openapi 0.23.0）；null 表示旧数据或本机扫描尚未同步。
+    val ownerUserId: String? = null,
     // 场景「标记设备」动作写入的时间戳；null 表示未被标记。
     val markedAt: Long? = null,
     // 本机标记是否待上报；服务端已确认后清零，避免无关更新重复上报 markedAt。
@@ -61,6 +63,13 @@ data class DeviceEntity(
     // 同步前先补做解绑，成功后再物理删除；该行不进入 /sync/push。
     @ColumnInfo(defaultValue = "0") val pendingDelete: Boolean = false,
 )
+
+/**
+ * 设备归属：与 [com.platojobs.pkotlinapp.domain.model.Device.isOwnedBy] 同一判据。
+ * 只读 [DeviceEntity.ownerUserId]，不再读取 [DeviceEntity.shared]。
+ */
+fun DeviceEntity.isOwnedBy(viewerUserId: String?): Boolean =
+    ownerUserId == null || ownerUserId == viewerUserId
 
 /** 本地家庭：remoteId 为服务端 UUID；id 为本地自增，供房间/设备外键引用。 */
 @Entity(

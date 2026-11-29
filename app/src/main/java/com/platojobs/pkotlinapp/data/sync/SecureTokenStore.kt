@@ -47,6 +47,14 @@ class SecureTokenStore(context: Context) : TokenStore {
     override fun sessionExpiresAt(): Long? =
         prefs.getLong(KEY_EXPIRES_AT, 0L).takeIf { it > 0 }
 
+    /** 与 token 同生命周期保存；用于 ownerUserId 归属判断，不参与任何上报。 */
+    override fun userId(): String? = prefs.getString(KEY_USER_ID, null)
+
+    @Synchronized
+    override fun saveUserId(userId: String) {
+        prefs.edit { putString(KEY_USER_ID, userId) }
+    }
+
     override fun reloginRequired(): Boolean = prefs.getBoolean(KEY_RELOGIN_REQUIRED, false)
 
     @Synchronized
@@ -60,6 +68,7 @@ class SecureTokenStore(context: Context) : TokenStore {
         prefs.edit {
             remove(KEY_TOKEN)
             remove(KEY_EXPIRES_AT)
+            remove(KEY_USER_ID)
         }
     }
 
@@ -67,6 +76,7 @@ class SecureTokenStore(context: Context) : TokenStore {
         const val PREFS_NAME = "sync_auth"
         const val KEY_TOKEN = "anonymous_token"
         const val KEY_EXPIRES_AT = "token_expires_at"
+        const val KEY_USER_ID = "user_id"
         const val KEY_RELOGIN_REQUIRED = "relogin_required"
     }
 }

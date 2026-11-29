@@ -244,6 +244,7 @@ class RemoteHouseholdDataSource(
             sortOrder = 0,
             createdAt = Rfc3339.parse(createdAt) ?: 0L,
             roomCount = roomCount ?: 0,
+            ownerUserId = ownerUserId?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -284,6 +285,7 @@ class RemoteHouseholdDataSource(
             updatedAt = Rfc3339.parse(updatedAt) ?: 0L,
             lastSeenAt = seenField?.value?.takeIf { it.isNotBlank() }?.let(Rfc3339::parse),
             hasLastSeenAt = seenField != null,
+            ownerUserId = ownerUserId?.takeIf { it.isNotBlank() },
         )
     }
 }

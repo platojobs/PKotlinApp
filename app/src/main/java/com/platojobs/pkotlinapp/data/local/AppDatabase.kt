@@ -382,6 +382,16 @@ internal object DevicePendingDeleteMigrationSql {
     )
 }
 
+/**
+ * v26 -> v27：设备新增服务端只读归属 ownerUserId（openapi 0.23.0）。
+ * 历史行保持 null（视为本机设备），下一次家庭/设备拉取会按服务端值回填。
+ */
+internal object DeviceOwnerMigrationSql {
+    val V26_TO_V27 = listOf(
+        "ALTER TABLE `devices` ADD COLUMN `ownerUserId` TEXT",
+    )
+}
+
 @Database(
     entities = [
         DeviceEntity::class,
@@ -399,7 +409,7 @@ internal object DevicePendingDeleteMigrationSql {
         CatalogSyncEntity::class,
         PushDeviceEntity::class,
     ],
-    version = 26,
+    version = 27,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -652,6 +662,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v26 -> v27：新增服务端只读归属 ownerUserId；历史行保持 null。 */
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                DeviceOwnerMigrationSql.V26_TO_V27.forEach(db::execSQL)
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -687,6 +704,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_23_24,
                     MIGRATION_24_25,
                     MIGRATION_25_26,
+                    MIGRATION_26_27,
                 )
                     .build()
                     .also { instance = it }

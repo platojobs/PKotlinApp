@@ -80,8 +80,16 @@ data class Device(
     val householdId: Long? = null,
     /** 服务端房间 UUID；null 表示未分配或仅本地房间。 */
     val remoteRoomId: String? = null,
-    /** 是否为其他家庭成员共享的设备：可见但只读，不参与本机 push。 */
+    /**
+     * 是否为其他家庭成员共享的设备：只作为展示/本地清理缓存，**不再是权限依据**。
+     * 权限统一由 [ownerUserId] 与当前 userId 比较得出（见 [isOwnedBy]）。
+     */
     val shared: Boolean = false,
+    /**
+     * 服务端只读的设备归属（openapi 0.23.0）：本人设备等于当前 userId，
+     * 共享家庭成员设备等于对方 userId。null 表示旧数据或本机扫描尚未同步的设备。
+     */
+    val ownerUserId: String? = null,
     /** 房间变更待上报：离线/失败时保留，下次同步重试。 */
     val pendingRoomPatch: Boolean = false,
     val pendingRoomLocalId: Long? = null,
@@ -99,8 +107,14 @@ data class Device(
      */
     val pendingDelete: Boolean = false,
 ) {
-    /** 共享设备不允许本机修改房间归属（服务端会对非 owner 返回 404）。 */
-    val canEditRoom: Boolean get() = !shared
+    /**
+     * 当前账号是否为该设备的归属者。
+     *
+     * 唯一判据是服务端下发的 [ownerUserId]：`ownerUserId == viewerUserId` 才可编辑；
+     * 缺失归属（本机扫描、旧数据）按本人设备处理。不要再用 [shared] 或其它推断。
+     */
+    fun isOwnedBy(viewerUserId: String?): Boolean =
+        ownerUserId == null || ownerUserId == viewerUserId
 }
 
 /**

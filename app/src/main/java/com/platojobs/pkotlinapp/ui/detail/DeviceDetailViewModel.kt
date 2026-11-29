@@ -145,9 +145,12 @@ class DeviceDetailViewModel(
         .map { it?.roomId }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** 家庭成员共享的设备不能被本人解绑，UI 据此隐藏入口。 */
-    val shared: StateFlow<Boolean> = deviceRepository.observeDevice(mac)
-        .map { it?.shared == true }
+    /**
+     * 他人设备（`ownerUserId != 当前 userId`）只读：不能解绑，也不能改房间。
+     * 归属只认服务端 ownerUserId，不再读本机 shared 标记。
+     */
+    val readOnly: StateFlow<Boolean> = deviceRepository.observeDevice(mac)
+        .map { device -> device != null && !device.isOwnedBy(householdRepository.currentUserId()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** 已加入待解绑队列：卡片与详情页据此显示「待解绑 / 联网后自动重试」。 */
@@ -189,7 +192,7 @@ class DeviceDetailViewModel(
 
     fun assignRoom(targetRoomId: Long?) {
         viewModelScope.launch {
-            if (deviceRepository.observeDevice(mac).first()?.shared == true) {
+            if (deviceRepository.observeDevice(mac).first()?.isOwnedBy(householdRepository.currentUserId()) == false) {
                 _roomMessages.tryEmit(context.getString(R.string.household_shared_device_readonly))
                 return@launch
             }
@@ -202,7 +205,7 @@ class DeviceDetailViewModel(
     fun createRoomAndAssign(name: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            if (deviceRepository.observeDevice(mac).first()?.shared == true) {
+            if (deviceRepository.observeDevice(mac).first()?.isOwnedBy(householdRepository.currentUserId()) == false) {
                 _roomMessages.tryEmit(context.getString(R.string.household_shared_device_readonly))
                 return@launch
             }

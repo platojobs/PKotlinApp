@@ -39,6 +39,7 @@ class RemoteSyncTokenTest {
     private class FakeTokenStore(var stored: String? = null) : TokenStore {
         var expiresAt: Long? = null
         var relogin = false
+        var storedUserId: String? = null
 
         override fun reloginRequired(): Boolean = relogin
         override fun setReloginRequired(required: Boolean) {
@@ -58,9 +59,16 @@ class RemoteSyncTokenTest {
 
         override fun sessionExpiresAt(): Long? = expiresAt
 
+        override fun userId(): String? = storedUserId
+
+        override fun saveUserId(userId: String) {
+            storedUserId = userId
+        }
+
         override fun clear() {
             stored = null
             expiresAt = null
+            storedUserId = null
         }
     }
 
@@ -383,6 +391,19 @@ class RemoteSyncTokenTest {
             runBlocking { dataSource.pull(null) }
         }
         assertNull(tokenStore.token())
+    }
+
+    @Test
+    fun `anonymous login stores userId for owner checks`() {
+        val tokenStore = FakeTokenStore(null)
+        val api = FakeSyncApi(
+            loginResponse = AnonymousLoginResponse(token = "fresh-token", userId = "user-9"),
+        )
+        val dataSource = RemoteSyncDataSource(api, tokenStore, "install-1")
+
+        runBlocking { dataSource.pull(null) }
+
+        assertEquals("user-9", tokenStore.userId())
     }
 
     @Test

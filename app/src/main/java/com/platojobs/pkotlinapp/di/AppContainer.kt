@@ -129,6 +129,9 @@ class AppContainer(context: Context) {
             ),
             prefs = syncPrefs,
             scope = ioScope,
+            // 设备归属统一读服务端 ownerUserId 与当前 userId 的比较。
+            viewerUserId = { secureTokenStore.userId() },
+            onUserIdResolved = { secureTokenStore.saveUserId(it) },
         )
     }
 

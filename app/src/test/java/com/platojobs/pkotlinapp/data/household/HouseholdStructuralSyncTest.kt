@@ -58,6 +58,7 @@ class HouseholdStructuralSyncTest {
             remote = remote,
             prefs = prefs,
             scope = scope,
+            viewerUserId = { VIEWER },
         )
     }
 
@@ -246,6 +247,7 @@ class HouseholdStructuralSyncTest {
             roomRemoteId = "r-1",
             alias = "成员的温湿度计",
             updatedAt = NOW,
+            ownerUserId = MEMBER_USER,
         )
         repo.syncAll()
         // 基线拉取发生在 seed 阶段；本测试只统计 applyStructural 触发的额外基线。
@@ -370,6 +372,8 @@ class HouseholdStructuralSyncTest {
     }
 
     private companion object {
+        const val VIEWER = "user-1"
+        const val MEMBER_USER = "user-2"
         const val PERSONAL = "h-personal"
         const val FAMILY = "h-family"
         const val MEMBER_DEVICE = "AA:BB:CC:00:00:99"

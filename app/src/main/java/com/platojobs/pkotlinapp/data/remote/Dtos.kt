@@ -144,4 +144,6 @@ data class UserDeviceDto(
     // 服务端最后一次接受读数上报的接收时间。三态：
     // 属性缺失=老后端，保持本地值；显式 JSON null=从未上报，清空本地值。
     val lastSeenAt: NullableReported? = null,
+    // openapi 0.23.0 设备归属（只读）：本人设备等于当前 userId，共享设备为对方 userId。
+    val ownerUserId: String? = null,
 )

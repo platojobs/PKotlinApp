@@ -64,6 +64,8 @@ class RoomSyncLocalStore(
                 pendingRoomPatch = existing?.pendingRoomPatch == true,
                 pendingRoomLocalId = existing?.pendingRoomLocalId,
                 pendingHouseholdRemoteId = existing?.pendingHouseholdRemoteId,
+                // 服务端只读归属：缺省（旧后端）时保留本地值，绝不把已知道的归属清空。
+                ownerUserId = record.ownerUserId ?: existing?.ownerUserId,
             ),
         )
     }
@@ -106,6 +108,7 @@ private fun DeviceEntity.toSyncRecord() = SyncRecord(
     markedAt = markedAt,
     markedAtDirty = markedAtDirty,
     lastSeenAt = lastSeenAt,
+    ownerUserId = ownerUserId,
 )
 
 private fun SyncRecord.toEntity(
@@ -117,6 +120,7 @@ private fun SyncRecord.toEntity(
     pendingRoomPatch: Boolean = false,
     pendingRoomLocalId: Long? = null,
     pendingHouseholdRemoteId: String? = null,
+    ownerUserId: String? = null,
 ): DeviceEntity {
     val normalized = if (platform == PLATFORM_ANDROID) {
         normalizeExternalId(externalId)
@@ -154,5 +158,7 @@ private fun SyncRecord.toEntity(
         pendingRoomPatch = pendingRoomPatch,
         pendingRoomLocalId = pendingRoomLocalId,
         pendingHouseholdRemoteId = pendingHouseholdRemoteId,
+        // 服务端只读归属；push 不写回该字段（PushDeviceDto 无此属性）。
+        ownerUserId = ownerUserId,
     )
 }

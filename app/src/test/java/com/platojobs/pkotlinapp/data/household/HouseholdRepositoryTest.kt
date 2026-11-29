@@ -3,6 +3,7 @@ package com.platojobs.pkotlinapp.data.household
 import androidx.room.Room
 import com.platojobs.pkotlinapp.data.local.AppDatabase
 import com.platojobs.pkotlinapp.data.local.DeviceEntity
+import com.platojobs.pkotlinapp.data.local.isOwnedBy
 import com.platojobs.pkotlinapp.data.sync.SyncPrefs
 import com.platojobs.pkotlinapp.domain.household.HouseholdConflictException
 import com.platojobs.pkotlinapp.domain.household.HouseholdForbiddenException
@@ -64,6 +65,7 @@ class HouseholdRepositoryTest {
             remote = remote,
             prefs = prefs,
             scope = scope,
+            viewerUserId = { VIEWER },
         )
     }
 
@@ -339,6 +341,69 @@ class HouseholdRepositoryTest {
         assertEquals(roomId, local.roomId)
     }
 
+    @Test
+    fun `device known only from my devices is editable only when owner matches viewer`() = runBlocking {
+        remote.householdRows[PERSONAL] = snapshot(PERSONAL, "我的家", personal = true, members = 1)
+            .copy(ownerUserId = VIEWER)
+        // 本机没有任何扫描记录：两台设备都只从 /my/devices 落库。
+        remote.devices += RemoteDeviceRef(
+            platform = "android",
+            externalId = OWN_DEVICE,
+            householdRemoteId = null,
+            roomRemoteId = null,
+            updatedAt = NOW,
+            ownerUserId = VIEWER,
+        )
+        remote.devices += RemoteDeviceRef(
+            platform = "android",
+            externalId = MEMBER_DEVICE,
+            householdRemoteId = null,
+            roomRemoteId = null,
+            updatedAt = NOW,
+            ownerUserId = MEMBER_USER,
+        )
+
+        repo.syncAll()
+
+        val mine = requireNotNull(db.deviceDao().findByExternalId(OWN_DEVICE))
+        assertEquals(VIEWER, mine.ownerUserId)
+        assertFalse(mine.shared)
+        assertTrue(mine.isOwnedBy(VIEWER))
+        // 没有本机扫描证据，不能拿 updatedAt 冒充心跳。
+        assertEquals(0L, mine.lastSeenTimestamp)
+
+        val member = requireNotNull(db.deviceDao().findByExternalId(MEMBER_DEVICE))
+        assertEquals(MEMBER_USER, member.ownerUserId)
+        assertTrue(member.shared)
+        assertFalse(member.isOwnedBy(VIEWER))
+        assertEquals(0L, member.lastSeenTimestamp)
+    }
+
+    @Test
+    fun `local tombstone keeps ownerUserId and is not cleared by deletion`() = runBlocking {
+        db.deviceDao().insertOrUpdate(
+            DeviceEntity(
+                mac = OWN_DEVICE,
+                name = "我的设备",
+                lastRssi = -40,
+                lastSeenTimestamp = NOW,
+                id = OWN_DEVICE,
+                platform = "android",
+                externalId = OWN_DEVICE,
+                updatedAt = NOW,
+                deletedAt = null,
+                syncState = "synced",
+                ownerUserId = VIEWER,
+            ),
+        )
+
+        db.deviceDao().tombstone(OWN_DEVICE, NOW + 1)
+
+        val tombstone = requireNotNull(db.deviceDao().findAny(OWN_DEVICE))
+        assertEquals(VIEWER, tombstone.ownerUserId)
+        assertEquals(NOW + 1, tombstone.deletedAt)
+    }
+
     /** 增加第二个非个人家庭，用于跨家庭迁移。 */
     private suspend fun seedSecondFamily() {
         remote.householdRows[FAMILY_2] = snapshot(FAMILY_2, "二家", personal = false, members = 1)
@@ -366,6 +431,7 @@ class HouseholdRepositoryTest {
                 householdId = familyRow.id,
                 roomId = roomId,
                 remoteRoomId = "r-1",
+                ownerUserId = VIEWER,
             ),
         )
         remote.devices += RemoteDeviceRef(
@@ -374,6 +440,7 @@ class HouseholdRepositoryTest {
             householdRemoteId = FAMILY,
             roomRemoteId = "r-1",
             updatedAt = NOW,
+            ownerUserId = VIEWER,
         )
         repo.syncAll()
         repo.switchHousehold(FAMILY)
@@ -382,6 +449,7 @@ class HouseholdRepositoryTest {
 
     private suspend fun seedFamilyWithSharedDevice() {
         remote.householdRows[PERSONAL] = snapshot(PERSONAL, "我的家", personal = true, members = 1)
+            .copy(ownerUserId = VIEWER)
         remote.householdRows[FAMILY] = snapshot(FAMILY, "全家", personal = false, members = 2)
         remote.rooms[FAMILY] = mutableListOf(
             HouseholdRoom("r-1", FAMILY, "客厅", 0, NOW),
@@ -394,6 +462,7 @@ class HouseholdRepositoryTest {
             roomRemoteId = "r-1",
             alias = "成员的温湿度计",
             updatedAt = NOW,
+            ownerUserId = MEMBER_USER,
         )
         repo.syncAll()
     }
@@ -582,6 +651,8 @@ class HouseholdRepositoryTest {
     )
 
     private companion object {
+        const val VIEWER = "user-1"
+        const val MEMBER_USER = "user-2"
         const val PERSONAL = "h-personal"
         const val FAMILY = "h-family"
         const val FAMILY_2 = "h-family-2"

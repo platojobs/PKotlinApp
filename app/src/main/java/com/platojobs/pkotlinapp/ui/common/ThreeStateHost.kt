@@ -53,6 +53,8 @@ class ThreeStateHost(
         hint: CharSequence?,
         action: CharSequence? = null,
         onAction: (() -> Unit)? = null,
+        secondaryAction: CharSequence? = null,
+        onSecondaryAction: (() -> Unit)? = null,
     ) {
         pendingSkeleton?.let(handler::removeCallbacks)
         pendingSkeleton = null
@@ -71,6 +73,7 @@ class ThreeStateHost(
         view.setTitle(title)
         view.setHint(hint)
         view.setAction(action, onAction)
+        view.setSecondaryAction(secondaryAction, onSecondaryAction)
     }
 
     fun showError(message: CharSequence?, onRetry: () -> Unit) {

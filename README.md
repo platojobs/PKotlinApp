@@ -328,7 +328,7 @@ app/src/main/java/com/platojobs/pkotlinapp/
 - JDK 21；
 - 与本仓库同级的 `PJGoIoT` 目录（也可用 `PJGOIOT_DIR=/path/to/PJGoIoT` 指定）。
 
-脚本会固定到后端 `v0.28.0`：HEAD 已在该 tag 时直接使用；否则自动创建临时 worktree 物化该版本（不改动你的工作区），退出时清理。可用 `E2E_BACKEND_REF` 覆盖版本。测试还会比对 `health.version`，确保实际运行的二进制也是该版本。
+脚本会固定到后端 `v0.29.0`：HEAD 已在该 tag 时直接使用；否则自动创建临时 worktree 物化该版本（不改动你的工作区），退出时清理。可用 `E2E_BACKEND_REF` 覆盖版本。测试还会比对 `health.version`，确保实际运行的二进制也是该版本。
 
 ```bash
 ./scripts/e2e-contract.sh

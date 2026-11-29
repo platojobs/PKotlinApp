@@ -42,6 +42,7 @@ class SceneSyncer(
 
     /** 完整同步：基线 -> 删除 -> 首次上传 -> 增量补传。 */
     suspend fun sync() {
+        dao.backfillScheduleCreatedAt(now())
         val baseline = pullBaseline()
         pushDeletes()
         uploadUnlinked(baseline)
@@ -120,7 +121,10 @@ class SceneSyncer(
             )
             dao.createSceneWithRule(
                 scene = entity,
-                rule = trigger?.let { SceneCanonical.ruleEntity(it, scene.enabled) },
+                rule = trigger?.let {
+                    // 首次在本机落库的时刻：定时场景不回补「落库之前」的触发点。
+                    SceneCanonical.ruleEntity(it, scene.enabled)?.copy(createdAt = now())
+                },
                 actions = SceneCanonical.actionEntities(scene.actions),
             )
             return
@@ -391,6 +395,9 @@ class SceneSyncer(
             sceneId = sceneId,
             rule = SceneCanonical.ruleEntity(trigger, row.scene.enabled),
             actions = SceneCanonical.actionEntities(actions),
+            // 老库里的规则 createdAt=0：下次同步时以当前时刻作为回补下限，
+            // 避免升级后把早在落库之前的定时触发点补跑一遍。
+            defaultCreatedAt = now(),
         )
     }
 

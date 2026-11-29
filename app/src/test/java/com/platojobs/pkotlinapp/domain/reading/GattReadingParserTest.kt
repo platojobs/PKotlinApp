@@ -136,9 +136,10 @@ class GattReadingParserTest {
     }
 
     @Test
-    fun `nus unknown metric falls back to other with raw snapshot`() {
+    fun `nus unknown metric is preserved with raw snapshot`() {
         val sample = GattReadingParser.parseNus("foo=12".toByteArray(), at).single()
-        assertEquals(ReadingMetrics.OTHER, sample.metric)
+        // 未知指标原样保留，不再折叠成 other；原始快照仍用于排查。
+        assertEquals("foo", sample.metric)
         assertEquals(12.0, sample.value, 0.0)
         assertEquals("foo=12", sample.rawSnapshot)
     }

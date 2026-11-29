@@ -191,6 +191,74 @@ class RuleEngineTest {
         sink,
     )
 
+    /**
+     * 新建/首次同步的「每天 18:30」场景不能因为 createdAt 之前的上一次时刻（例如上周五）
+     * 在下一次 tick 立刻补跑；只有落在 createdAt 之后的时刻才算数。
+     */
+    @Test
+    fun `scheduled scene does not catch up occurrence before creation`() = runBlocking {
+        val sundayAfternoon = java.time.ZonedDateTime.of(
+            2026, 11, 29, 14, 0, 0, 0,
+            java.time.ZoneId.of("Asia/Shanghai"),
+        ).toInstant().toEpochMilli()
+        val rule = DeviceRule(
+            id = 21,
+            type = RuleType.SCHEDULE,
+            threshold = 0,
+            enabled = true,
+            createdAt = sundayAfternoon,
+            lastTriggeredTimestamp = 0L,
+            sceneId = 7,
+            timeOfDay = "18:30",
+            timezone = "Asia/Shanghai",
+            daysOfWeek = "1,2,3,4,5",
+        )
+        val events = FakeEventRepository()
+        val engine = RuleEngine(
+            ruleRepository = FakeRuleRepository(listOf(rule)),
+            eventRepository = events,
+            textProvider = FakeTextProvider(),
+            now = { sundayAfternoon },
+        )
+
+        assertTrue(engine.onScheduleTick().isEmpty())
+        assertTrue(events.events.isEmpty())
+    }
+
+    @Test
+    fun `scheduled scene still fires occurrence after creation`() = runBlocking {
+        val monday = java.time.ZonedDateTime.of(
+            2026, 11, 23, 0, 0, 0, 0,
+            java.time.ZoneId.of("Asia/Shanghai"),
+        ).toInstant().toEpochMilli()
+        val fridayEvening = java.time.ZonedDateTime.of(
+            2026, 11, 27, 19, 0, 0, 0,
+            java.time.ZoneId.of("Asia/Shanghai"),
+        ).toInstant().toEpochMilli()
+        val rule = DeviceRule(
+            id = 22,
+            type = RuleType.SCHEDULE,
+            threshold = 0,
+            enabled = true,
+            createdAt = monday,
+            lastTriggeredTimestamp = 0L,
+            sceneId = 8,
+            timeOfDay = "18:30",
+            timezone = "Asia/Shanghai",
+            daysOfWeek = "1,2,3,4,5",
+        )
+        val events = FakeEventRepository()
+        val engine = RuleEngine(
+            ruleRepository = FakeRuleRepository(listOf(rule)),
+            eventRepository = events,
+            textProvider = FakeTextProvider(),
+            now = { fridayEvening },
+        )
+
+        assertEquals(1, engine.onScheduleTick().size)
+        assertEquals(RuleType.SCHEDULE, events.events.single().ruleType)
+    }
+
     @Test
     fun `upgraded low rssi rule still triggers`() = runBlocking {
         // 迁移后的旧规则：type/threshold 不变，新增字段为回填值（metric 仍为 null）。
@@ -282,7 +350,7 @@ class RuleEngineTest {
         assertEquals(33.0, event.value ?: -1.0, 0.001)
         assertEquals(30.0, event.thresholdValue ?: -1.0, 0.001)
         assertEquals("℃", event.unit)
-        assertEquals("客厅温度计 temperature 33℃ > 30℃", event.message)
+        assertEquals("客厅温度计 temperature_celsius 33℃ > 30℃", event.message)
         assertEquals(1, sink.metricTriggers.size)
     }
 

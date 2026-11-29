@@ -99,6 +99,39 @@ class HouseholdRepositoryTest {
     }
 
     @Test
+    fun `device moved to another household is cleared from the old one`() = runBlocking {
+        remote.householdRows[PERSONAL] = snapshot(PERSONAL, "我的家", personal = true, members = 1)
+            .copy(ownerUserId = VIEWER)
+        remote.householdRows[FAMILY] = snapshot(FAMILY, "全家", personal = false, members = 2)
+        remote.rooms[FAMILY] = mutableListOf(HouseholdRoom("r-1", FAMILY, "客厅", 0, NOW))
+        remote.devices += RemoteDeviceRef(
+            platform = "android",
+            externalId = OWN_DEVICE,
+            householdRemoteId = FAMILY,
+            roomRemoteId = "r-1",
+            alias = "我的温湿度计",
+            updatedAt = NOW,
+            ownerUserId = VIEWER,
+        )
+        repo.syncAll()
+        repo.switchHousehold(FAMILY)
+
+        val familyLocalId = requireNotNull(db.householdDao().findByRemoteId(FAMILY)).id
+        assertEquals(familyLocalId, db.deviceDao().find(OWN_DEVICE)?.householdId)
+        assertNotNull(db.deviceDao().find(OWN_DEVICE)?.roomId)
+
+        // 另一台客户端把设备移到别的家庭；服务端不再在当前家庭列表返回它。
+        remote.householdRows[FAMILY_2] = snapshot(FAMILY_2, "父母家", personal = false, members = 1)
+        remote.devices[0] = remote.devices[0].copy(householdRemoteId = FAMILY_2, roomRemoteId = null)
+        repo.switchHousehold(FAMILY)
+
+        // 本地旧归属必须被清掉，否则当前家庭显示 0 台、列表却仍有这台设备。
+        assertNull(db.deviceDao().find(OWN_DEVICE)?.householdId)
+        assertNull(db.deviceDao().find(OWN_DEVICE)?.roomId)
+        assertNull(db.deviceDao().find(OWN_DEVICE)?.remoteRoomId)
+    }
+
+    @Test
     fun `transferring ownership downgrades caller and hides manage entries`() = runBlocking {
         seedFamilyWithSharedDevice()
         repo.switchHousehold(FAMILY)

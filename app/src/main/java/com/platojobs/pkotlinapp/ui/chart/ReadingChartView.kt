@@ -11,6 +11,8 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.platojobs.pkotlinapp.R
+import com.platojobs.pkotlinapp.ui.common.formatReadingNumber
+import com.platojobs.pkotlinapp.ui.common.formatReadingValue
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -249,10 +251,10 @@ class ReadingChartView @JvmOverloads constructor(
         val render = if (plot.isEmpty) {
             RenderCache(left, top, right, bottom, plot, null, null, null, null)
         } else {
-            val maxLabel = formatValue(plot.maxValue) + unit
-            val minLabel = formatValue(plot.minValue) + unit
+            val maxLabel = labelled(plot.maxValue)
+            val minLabel = labelled(plot.minValue)
             val midLabel = if (largeFont) {
-                formatValue((plot.maxValue + plot.minValue) / 2) + unit
+                labelled((plot.maxValue + plot.minValue) / 2)
             } else {
                 null
             }
@@ -288,12 +290,10 @@ class ReadingChartView @JvmOverloads constructor(
         return render
     }
 
-    private fun formatValue(value: Double): String =
-        if (kotlin.math.abs(value - value.toLong()) < 0.05) {
-            String.format(Locale.getDefault(), "%.0f", value)
-        } else {
-            String.format(Locale.getDefault(), "%.1f", value)
-        }
+    private fun formatValue(value: Double): String = formatReadingNumber(value)
+
+    /** 数字 + 展示单位（统一空格与短单位），供轴标签与无障碍文案复用。 */
+    private fun labelled(value: Double): String = formatReadingValue(formatValue(value), unit)
 
     /**
      * 左侧 Y 轴标签区宽度随字号与数值文本自适应，避免超大字号下标签压到绘图区。
@@ -301,8 +301,8 @@ class ReadingChartView @JvmOverloads constructor(
      */
     private fun computeAxisLabelWidth(): Float {
         val finite = buckets.filter { it.min.isFinite() && it.max.isFinite() }
-        val high = formatValue(finite.maxOfOrNull { it.max } ?: 0.0) + unit
-        val low = formatValue(finite.minOfOrNull { it.min } ?: 0.0) + unit
+        val high = labelled(finite.maxOfOrNull { it.max } ?: 0.0)
+        val low = labelled(finite.minOfOrNull { it.min } ?: 0.0)
         val needed = maxOf(labelPaint.measureText(high), labelPaint.measureText(low)) + 4.dp
         return maxOf(LABEL_WIDTH_DP.dp, needed)
     }
@@ -333,8 +333,8 @@ class ReadingChartView @JvmOverloads constructor(
             R.string.readings_chart_a11y_summary,
             metricLabel,
             rangeLabel,
-            formatValue(low) + unit,
-            formatValue(high) + unit,
+            labelled(low),
+            labelled(high),
             points,
         )
     }
@@ -347,10 +347,10 @@ class ReadingChartView @JvmOverloads constructor(
             R.string.readings_chart_a11y_bucket,
             metricLabel,
             time,
-            formatValue(bucket.min) + unit,
-            formatValue(bucket.max) + unit,
-            formatValue(bucket.avg) + unit,
-            formatValue(last) + unit,
+            labelled(bucket.min),
+            labelled(bucket.max),
+            labelled(bucket.avg),
+            labelled(last),
             count,
         )
     }

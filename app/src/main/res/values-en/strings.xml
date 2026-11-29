@@ -147,6 +147,12 @@
     <string name="detail_unknown_value">Unknown</string>
     <string name="detail_device_type_unknown">Model unknown</string>
     <string name="detail_device_type_unrecognized">%1$s (unrecognized model)</string>
+    <string name="device_type_environmental_sensor">Environmental sensor</string>
+    <string name="device_type_heart_rate_monitor">Heart rate monitor</string>
+    <string name="device_type_cycling_speed_cadence">Cycling speed/cadence sensor</string>
+    <string name="device_type_smart_scale">Smart scale</string>
+    <string name="device_type_nordic_uart">Generic BLE UART device</string>
+    <string name="compatibility_ble_gatt">Bluetooth Low Energy</string>
     <string name="device_edit_action">Edit alias and group</string>
     <string name="device_edit_title">Edit device</string>
     <string name="device_remove_action">Remove device</string>
@@ -170,9 +176,9 @@
     <string name="detail_cloud_never_reported">No reading ever reported</string>
     <string name="detail_compatibility">Compatibility</string>
     <string name="detail_offline_hint">Network unavailable. Showing cached local data.</string>
-    <string name="detail_security_title">Android 16 security events</string>
-    <string name="detail_security_hint">Listens for ACTION_KEY_MISSING and ACTION_ENCRYPTION_CHANGE; auto-reconnect is disabled after a bond loss broadcast.</string>
-    <string name="detail_encryption_idle">No encryption status broadcast received yet</string>
+    <string name="detail_security_title">Connection security</string>
+    <string name="detail_security_hint">Monitors Bluetooth key loss and encryption state changes. Auto-reconnect pauses after a key-loss warning until you pair again.</string>
+    <string name="detail_encryption_idle">No security events yet</string>
     <string name="detail_encryption_enabled">Encrypted</string>
     <string name="detail_encryption_disabled">Not encrypted</string>
     <string name="detail_encryption_changed">Latest encryption broadcast: %1$s</string>
@@ -278,6 +284,7 @@
     <string name="profile_sync_resynced">Cloud change log expired. Full sync completed (%1$s)</string>
     <string name="profile_session_expires">Session expires: %1$s (read-only)</string>
     <string name="profile_session_expires_unknown">Session expires: not signed in</string>
+    <string name="profile_session_expires_expired">Session expires: expired (read-only)</string>
     <string name="profile_sync_error_conflict">Unresolved sync conflict. Try again later</string>
     <string name="profile_sync_error_server">Server temporarily unavailable. Try again later</string>
     <string name="profile_sync_error_unknown">Unknown error. Try again later</string>
@@ -474,6 +481,11 @@
     <string name="readings_metric_heart_rate">Heart rate</string>
     <string name="readings_metric_co2">CO₂</string>
     <string name="readings_metric_pressure">Pressure</string>
+    <string name="readings_metric_cadence">Cadence</string>
+    <string name="readings_metric_wheel_speed">Wheel speed</string>
+    <string name="readings_metric_weight">Weight</string>
+    <string name="readings_metric_body_fat">Body fat</string>
+    <string name="readings_metric_bmi">BMI</string>
     <string name="readings_metric_other">Other</string>
     <string name="readings_metric_other_with_key">Other (%1$s)</string>
 
@@ -551,7 +563,7 @@
     <string name="account_claim_invalid">Code is invalid or expired</string>
     <string name="account_claim_rate_limited">Too many attempts. Try again later</string>
     <string name="account_claim_rate_limited_seconds">Too many attempts. Try again in %1$d s</string>
-    <string name="account_claim_success">Takeover succeeded. Local data is queued for sync again (account %1$s)</string>
+    <string name="account_claim_success">Takeover succeeded. Syncing account data…</string>
 
     <!-- Device sessions (logout / revoke other devices) -->
     <string name="account_session_title">Device sessions</string>
@@ -680,7 +692,7 @@
     <string name="intelligence_events_empty_title">No triggers yet</string>
     <string name="intelligence_events_empty_hint">Real records appear here when a rule triggers</string>
     <string name="intelligence_scenes_title">Scenes</string>
-    <string name="intelligence_scenes_hint">Scenes sync with your anonymous account; offline changes stay on this device and upload when the network returns</string>
+    <string name="intelligence_scenes_hint">Scenes sync with your account; offline changes stay on this device and upload when the network returns</string>
     <string name="intelligence_scenes_empty_title">No scenes yet</string>
     <string name="intelligence_scenes_empty_hint">Combine actions such as connecting a device, starting collection or muting alerts, then run them with one tap</string>
     <string name="intelligence_scenes_add">New scene</string>
@@ -780,6 +792,11 @@
     <string name="scene_trigger_summary_metric">%1$s %2$s %3$s</string>
     <string name="scene_trigger_summary_schedule">Every %1$d min</string>
     <string name="scene_trigger_summary_schedule_at">Daily at %1$s (%2$s)</string>
+    <string name="scene_schedule_summary">%1$s at %2$s (%3$s)</string>
+    <string name="scene_schedule_every_day">Every day</string>
+    <string name="scene_schedule_workdays">Weekdays</string>
+    <string name="scene_weekday_separator">, </string>
+    <string name="scene_schedule_edit_locked_hint">Time and weekdays follow the cloud scene; this version can edit name, actions and enabled state.</string>
     <string name="scene_trigger_summary_device_offline">Offline for more than %1$d s</string>
     <string name="scene_trigger_type_device_offline">Device offline</string>
     <string name="scene_device_missing_badge">Device removed</string>
@@ -830,11 +847,11 @@
 
     <!-- Home real aggregation -->
     <string name="home_today_title">Today at a glance</string>
-    <string name="home_today_readings">Readings today</string>
+    <string name="home_today_readings">Local readings today</string>
     <string name="home_today_violations">%1$d out of range</string>
-    <string name="home_today_metrics_empty">No readings today</string>
+    <string name="home_today_metrics_empty">No local readings today</string>
     <string name="home_today_metric_row">%1$s %2$d</string>
-    <string name="home_today_hourly_desc">Readings by hour today; peak at %1$d:00 with %2$d</string>
+    <string name="home_today_hourly_desc">Local readings by hour today; peak at %1$d:00 with %2$d</string>
     <string name="home_device_status_title">Device status</string>
     <string name="home_status_local_connected">Connected here</string>
     <string name="home_status_cloud_recent">Reported in 15 min</string>
@@ -864,6 +881,7 @@
     <string name="room_delete_message">Deleting “%1$s” moves its devices to Unassigned.</string>
     <string name="room_name_hint">Room name</string>
     <string name="room_device_count">Devices: %1$d</string>
+    <string name="home_switch_household">Switch household</string>
     <string name="room_empty_title">No rooms yet</string>
     <string name="room_empty_hint">Create a room to organize devices by space</string>
     <string name="room_no_devices">No devices in this room</string>
@@ -907,6 +925,7 @@
     <string name="household_members_empty">No member info yet (not synced)</string>
     <string name="household_member_row">%1$s · %2$s%3$s</string>
     <string name="household_member_row_capability">%1$s · %2$s%3$s · %4$s</string>
+    <string name="household_member_row_manage_hint">%1$s (long-press to manage)</string>
     <string name="household_member_capability_owner">Can manage household and members</string>
     <string name="household_member_capability_member">Can use shared devices</string>
     <string name="household_permission_owner">You are the owner: can rename, invite members, and manage members and rooms.</string>
@@ -980,4 +999,13 @@
     <string name="household_move_pick_title">Move to which household?</string>
     <string name="household_move_done">Moved to “%1$s”</string>
     <string name="household_move_queued">Moved to “%1$s”; it will take effect after sync</string>
+    <string-array name="scene_weekday_short">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
 </resources>

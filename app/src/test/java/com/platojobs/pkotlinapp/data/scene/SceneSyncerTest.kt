@@ -358,7 +358,8 @@ class SceneSyncerTest {
         val created = remote.scenes.values.single()
         val trigger = created.trigger as SceneTrigger.MetricThreshold
         assertEquals("TH_SENSOR", trigger.deviceType)
-        assertEquals("temperature", trigger.metric)
+        // 旧本地规则存的是别名，上传时必须归一成 canonical。
+        assertEquals("temperature_celsius", trigger.metric)
         assertEquals(2, trigger.consecutive)
         val entity = dao.find(id)!!
         assertEquals(created.remoteId, entity.remoteId)

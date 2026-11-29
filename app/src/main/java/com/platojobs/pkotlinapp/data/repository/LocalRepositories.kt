@@ -292,7 +292,8 @@ class SceneRepositoryImpl(
         val encoded = preparedTrigger?.takeIf { it != SceneTrigger.Manual }
             ?.let { SceneCanonical.encode(it, actions) }
         val rule = trigger?.takeIf { it != SceneTrigger.Manual }
-            ?.let { SceneCanonical.ruleEntity(it, enabled) }
+            // 本机创建时间作为定时场景的触发下限：新建后不回补创建之前的时刻。
+            ?.let { SceneCanonical.ruleEntity(it, enabled)?.copy(createdAt = timestamp) }
         val actionEntities = SceneCanonical.actionEntities(actions)
         if (id == null) {
             val syncState = if (encoded != null) SceneSyncState.PENDING else SceneSyncState.LOCAL_ONLY

@@ -60,9 +60,11 @@ class SceneCanonicalTest {
         assertEquals("thermometer", dto.deviceType)
         assertEquals("lte", dto.metric?.comparator)
         assertEquals(12, dto.metric?.consecutive)
+        // 上传给后端的指标 id 必须是 canonical，而不是本地别名。
+        assertEquals("temperature_celsius", dto.metric?.metric)
 
         val parsed = SceneCanonical.triggerFrom(dto) as SceneTrigger.MetricThreshold
-        assertEquals(trigger.metric, parsed.metric)
+        assertEquals("temperature_celsius", parsed.metric)
         assertEquals(RuleComparator.LESS_OR_EQUAL, parsed.comparator)
         assertEquals("thermometer", parsed.deviceType)
 

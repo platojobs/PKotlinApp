@@ -32,4 +32,16 @@ class ReadingFormatTest {
         assertEquals("96 %", formatReading(96.0, "percent"))
         assertEquals("71 bpm", formatReading(71.0, "bpm"))
     }
+
+    /** 服务端长写 `hectopascal` 与 `hpa` 都必须收敛为短符号并保留一个空格。 */
+    @Test
+    fun `pressure unit is normalised to hPa`() {
+        assertEquals("1012.6 hPa", formatReading(1012.6, "hectopascal"))
+        assertEquals("1012.7 hPa", formatReading(1012.7, "hpa"))
+    }
+
+    @Test
+    fun `unknown unit is kept as is without glued text`() {
+        assertEquals("12 lux", formatReading(12.0, "lux"))
+    }
 }

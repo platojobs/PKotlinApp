@@ -449,6 +449,11 @@ class IntelligenceFragment : Fragment(R.layout.fragment_intelligence) {
             ReadingMetrics.HEART_RATE -> R.string.readings_metric_heart_rate
             ReadingMetrics.CO2 -> R.string.readings_metric_co2
             ReadingMetrics.PRESSURE -> R.string.readings_metric_pressure
+            ReadingMetrics.CADENCE -> R.string.readings_metric_cadence
+            ReadingMetrics.WHEEL_SPEED -> R.string.readings_metric_wheel_speed
+            ReadingMetrics.WEIGHT -> R.string.readings_metric_weight
+            ReadingMetrics.BODY_FAT -> R.string.readings_metric_body_fat
+            ReadingMetrics.BMI -> R.string.readings_metric_bmi
             else -> R.string.readings_metric_other
         },
     )
@@ -543,6 +548,9 @@ class IntelligenceFragment : Fragment(R.layout.fragment_intelligence) {
             SCENE_SCHEDULE_INTERVALS.map { getString(R.string.scene_trigger_interval_option, it) },
         )
 
+        // 服务端时刻型定时不能被「执行间隔」覆盖：编辑时原样保留时间/时区/星期。
+        val existingSchedule = scene?.trigger as? SceneTrigger.Schedule
+
         fun selectedTrigger(): SceneTrigger = when (dialogBinding.triggerGroup.checkedRadioButtonId) {
             R.id.triggerDisconnected -> SceneTrigger.Disconnected
             R.id.triggerLowRssi -> SceneTrigger.LowRssi(
@@ -561,11 +569,13 @@ class IntelligenceFragment : Fragment(R.layout.fragment_intelligence) {
                     ?.toString()?.trim()?.toIntOrNull() ?: 1,
             )
 
-            R.id.triggerSchedule -> SceneTrigger.Schedule(
-                SCENE_SCHEDULE_INTERVALS[
-                    dialogBinding.triggerIntervalSpinner.selectedItemPosition.coerceAtLeast(0),
-                ],
-            )
+            R.id.triggerSchedule ->
+                existingSchedule?.takeIf { it.timeOfDay != null }
+                    ?: SceneTrigger.Schedule(
+                        SCENE_SCHEDULE_INTERVALS[
+                            dialogBinding.triggerIntervalSpinner.selectedItemPosition.coerceAtLeast(0),
+                        ],
+                    )
 
             else -> SceneTrigger.Manual
         }
@@ -578,6 +588,19 @@ class IntelligenceFragment : Fragment(R.layout.fragment_intelligence) {
                 if (type is SceneTrigger.MetricThreshold) View.VISIBLE else View.GONE
             dialogBinding.scheduleTriggerFields.visibility =
                 if (type is SceneTrigger.Schedule) View.VISIBLE else View.GONE
+            // 时刻型定时：展示真实时间，隐藏会误导成 30 分钟的间隔选择器。
+            val showFixed = type is SceneTrigger.Schedule && type.timeOfDay != null
+            dialogBinding.scheduleFixedSummary.visibility =
+                if (showFixed) View.VISIBLE else View.GONE
+            dialogBinding.scheduleFixedHint.visibility =
+                if (showFixed) View.VISIBLE else View.GONE
+            dialogBinding.scheduleIntervalLabel.visibility =
+                if (showFixed) View.GONE else View.VISIBLE
+            dialogBinding.triggerIntervalSpinner.visibility =
+                if (showFixed) View.GONE else View.VISIBLE
+            if (showFixed && scene != null) {
+                dialogBinding.scheduleFixedSummary.text = sceneTriggerLabel(requireContext(), scene)
+            }
         }
 
         // 按已有场景的触发条件回填，编辑不会把条件重置成手动。

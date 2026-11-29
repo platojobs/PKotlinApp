@@ -77,7 +77,7 @@ class HomeAggregationTest {
         assertEquals(1, deviceDao.observeOfflineCount(now - 15 * MINUTE).first())
         assertEquals(1, deviceDao.observeUnassignedRoomCount().first())
 
-        val latestBattery = db.readingDao().observeLatestPerDeviceMetric("battery").first()
+        val latestBattery = db.readingDao().observeLatestPerDeviceMetric(listOf("battery")).first()
         assertEquals(2, latestBattery.size)
         assertEquals(10.0, latestBattery.first { it.deviceId == MAC_A }.value, 0.0)
         assertEquals(80.0, latestBattery.first { it.deviceId == MAC_B }.value, 0.0)

@@ -314,6 +314,22 @@ class RoomRepositoryTest {
                 .forEach { rows.remove(it.mac) }
         }
 
+        override suspend fun clearStaleHouseholdAssignments(householdId: Long) {
+            clearStaleHouseholdAssignmentsExcept(householdId, emptyList())
+        }
+
+        override suspend fun clearStaleHouseholdAssignmentsExcept(
+            householdId: Long,
+            keepMacs: List<String>,
+        ) {
+            rows.values
+                .filter { it.householdId == householdId && !it.shared && !it.pendingRoomPatch }
+                .filter { it.pendingHouseholdRemoteId == null && it.mac !in keepMacs }
+                .forEach {
+                    rows[it.mac] = it.copy(householdId = null, roomId = null, remoteRoomId = null)
+                }
+        }
+
         override suspend fun clearHouseholdLinks() {
             rows.values.forEach {
                 rows[it.mac] = it.copy(

@@ -178,6 +178,13 @@ class DeviceAliasPersistenceTest {
 
         override suspend fun deleteSharedForHousehold(householdId: Long) = Unit
 
+        override suspend fun clearStaleHouseholdAssignments(householdId: Long) = Unit
+
+        override suspend fun clearStaleHouseholdAssignmentsExcept(
+            householdId: Long,
+            keepMacs: List<String>,
+        ) = Unit
+
         override suspend fun clearHouseholdLinks() = Unit
 
         override suspend fun tombstone(mac: String, timestamp: Long) {

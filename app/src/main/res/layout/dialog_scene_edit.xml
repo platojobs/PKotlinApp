@@ -157,7 +157,27 @@
         android:orientation="vertical"
         android:visibility="gone">
 
+        <!-- 服务端时刻型定时：时间由云端场景维护，避免编辑时被降级成「每 30 分钟」。 -->
         <TextView
+            android:id="@+id/scheduleFixedSummary"
+            style="@style/Widget.App.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.App.Body"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/scheduleFixedHint"
+            style="@style/Widget.App.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_4"
+            android:text="@string/scene_schedule_edit_locked_hint"
+            android:textAppearance="@style/TextAppearance.App.Caption"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/scheduleIntervalLabel"
             style="@style/Widget.App.TextView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -21,7 +21,7 @@ class ReadingRepositoryTest {
     private val now = 1_760_000_000_000L
 
     @Test
-    fun `record rejects non finite values and normalizes unknown metrics`() = runBlocking {
+    fun `record rejects non finite values and keeps unknown metrics as is`() = runBlocking {
         val dao = FakeReadingDao()
         val repository = ReadingRepositoryImpl(dao, now = { now })
 
@@ -40,8 +40,8 @@ class ReadingRepositoryTest {
             ),
         )
         assertEquals(1, dao.stored.size)
-        // 未知指标统一落 other，并保留原始快照。
-        assertEquals("other", dao.stored.single().metric)
+        // 未知指标原样保留（不折叠成 other），并保留原始快照。
+        assertEquals("foo", dao.stored.single().metric)
         assertEquals("pending", dao.stored.single().syncState)
     }
 
@@ -115,8 +115,8 @@ class ReadingRepositoryTest {
 
         val metrics = repository.localMetrics("AA:BB:CC:00:00:01")
 
-        // 与服务端口径一致：最近出现的指标在前，同一时刻按 metric 升序。
-        assertEquals(listOf("temperature", "heart_rate"), metrics.map { it.metric })
+        // 落库统一为 canonical：temperature 归一为 temperature_celsius。
+        assertEquals(listOf("temperature_celsius", "heart_rate"), metrics.map { it.metric })
         assertEquals(2L, metrics.first().count)
         assertEquals("°C", metrics.first().unit)
         assertEquals(now - 30_000L, metrics.first().lastAt)
@@ -162,39 +162,39 @@ class ReadingRepositoryTest {
 
         override fun observeRecent(
             deviceId: String,
-            metric: String,
+            metrics: List<String>,
             limit: Int,
         ): Flow<List<ReadingEntity>> = MutableStateFlow(
-            stored.filter { it.deviceId == deviceId && it.metric == metric }
+            stored.filter { it.deviceId == deviceId && it.metric in metrics }
                 .sortedByDescending { it.recordedAt }
                 .take(limit),
         )
 
         override suspend fun getRecent(
             deviceId: String,
-            metric: String,
+            metrics: List<String>,
             limit: Int,
         ): List<ReadingEntity> = stored
-            .filter { it.deviceId == deviceId && it.metric == metric }
+            .filter { it.deviceId == deviceId && it.metric in metrics }
             .sortedByDescending { it.recordedAt }
             .take(limit)
 
         override suspend fun getSince(
             deviceId: String,
-            metric: String,
+            metrics: List<String>,
             from: Long,
         ): List<ReadingEntity> = stored
-            .filter { it.deviceId == deviceId && it.metric == metric && it.recordedAt >= from }
+            .filter { it.deviceId == deviceId && it.metric in metrics && it.recordedAt >= from }
             .sortedBy { it.recordedAt }
 
         override suspend fun getBetween(
             deviceId: String,
-            metric: String,
+            metrics: List<String>,
             from: Long,
             to: Long,
         ): List<ReadingEntity> = stored
             .filter {
-                it.deviceId == deviceId && it.metric == metric &&
+                it.deviceId == deviceId && it.metric in metrics &&
                     it.recordedAt >= from && it.recordedAt <= to
             }
             .sortedWith(compareBy({ it.recordedAt }, { it.id }))
@@ -241,9 +241,9 @@ class ReadingRepositoryTest {
                     .sortedBy { it.hourIndex },
             )
 
-        override fun observeLatestPerDeviceMetric(metric: String): Flow<List<ReadingEntity>> =
+        override fun observeLatestPerDeviceMetric(metrics: List<String>): Flow<List<ReadingEntity>> =
             MutableStateFlow(
-                stored.filter { it.metric == metric }
+                stored.filter { it.metric in metrics }
                     .groupBy { it.deviceId }
                     .values
                     .mapNotNull { rows -> rows.maxByOrNull { it.recordedAt } },

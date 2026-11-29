@@ -33,6 +33,7 @@ import com.platojobs.pkotlinapp.domain.scene.SceneActionType
 import com.platojobs.pkotlinapp.ui.common.TimeFormat
 import com.platojobs.pkotlinapp.ui.common.deviceLinkStatusText
 import com.platojobs.pkotlinapp.ui.common.enableCardPressScale
+import com.platojobs.pkotlinapp.ui.common.formatReadingValue
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -632,6 +633,11 @@ private fun metricName(context: Context, metric: String): String = context.getSt
         ReadingMetrics.HEART_RATE -> R.string.readings_metric_heart_rate
         ReadingMetrics.CO2 -> R.string.readings_metric_co2
         ReadingMetrics.PRESSURE -> R.string.readings_metric_pressure
+        ReadingMetrics.CADENCE -> R.string.readings_metric_cadence
+        ReadingMetrics.WHEEL_SPEED -> R.string.readings_metric_wheel_speed
+        ReadingMetrics.WEIGHT -> R.string.readings_metric_weight
+        ReadingMetrics.BODY_FAT -> R.string.readings_metric_body_fat
+        ReadingMetrics.BMI -> R.string.readings_metric_bmi
         else -> R.string.readings_metric_other
     },
 )
@@ -642,20 +648,8 @@ internal fun formatTime(timestamp: Long): String =
 internal fun formatReading(reading: Reading): String =
     formatReading(reading.value, reading.unit)
 
-internal fun formatReading(value: Double, unit: String): String {
-    val number = if (value % 1.0 == 0.0) {
-        value.toLong().toString()
-    } else {
-        String.format(Locale.getDefault(), "%.1f", value)
-    }
-    val displayUnit = when (unit.trim().lowercase()) {
-        "celsius", "°c" -> "℃"
-        "fahrenheit", "°f" -> "℉"
-        "percent" -> "%"
-        else -> unit.trim()
-    }
-    return if (displayUnit.isBlank()) number else "$number $displayUnit"
-}
+internal fun formatReading(value: Double, unit: String): String =
+    formatReadingValue(value, unit)
 
 fun sceneActionLabel(context: Context, action: SceneAction): String = when (action.type) {
     SceneActionType.CONNECT_DEVICE -> context.getString(R.string.scene_action_connect_device)

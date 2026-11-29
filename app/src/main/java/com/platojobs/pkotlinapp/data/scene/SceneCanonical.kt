@@ -10,6 +10,7 @@ import com.platojobs.pkotlinapp.data.remote.SceneMetricConditionDto
 import com.platojobs.pkotlinapp.data.remote.SceneTriggerDto
 import com.platojobs.pkotlinapp.domain.model.RuleComparator
 import com.platojobs.pkotlinapp.domain.model.RuleType
+import com.platojobs.pkotlinapp.domain.reading.ReadingMetrics
 import com.platojobs.pkotlinapp.domain.scene.SceneAction
 import com.platojobs.pkotlinapp.domain.scene.SceneActionType
 import com.platojobs.pkotlinapp.domain.scene.SceneTrigger
@@ -89,7 +90,8 @@ object SceneCanonical {
         "metric_threshold" -> {
             val metric = dto.metric ?: return null
             SceneTrigger.MetricThreshold(
-                metric = metric.metric.orEmpty(),
+                // 服务端可能返回别名（旧场景）；统一归一到 canonical 再落库。
+                metric = ReadingMetrics.normalize(metric.metric.orEmpty()),
                 comparator = parseComparator(metric.comparator),
                 thresholdValue = metric.threshold ?: return null,
                 consecutive = MetricThreshold.sanitizeConsecutive(metric.consecutive ?: 1),
@@ -149,7 +151,7 @@ object SceneCanonical {
         runCatching { RuleType.valueOf(rule.type) }.getOrNull()
     ) {
         RuleType.METRIC_THRESHOLD -> SceneTrigger.MetricThreshold(
-            metric = rule.metric.orEmpty(),
+            metric = ReadingMetrics.normalize(rule.metric.orEmpty()),
             comparator = runCatching { RuleComparator.valueOf(rule.comparator) }
                 .getOrDefault(RuleComparator.GREATER),
             thresholdValue = rule.thresholdValue,
@@ -231,7 +233,7 @@ object SceneCanonical {
             enabled = enabled,
             createdAt = 0,
             lastTriggeredTimestamp = 0,
-            metric = trigger.metric,
+            metric = ReadingMetrics.normalize(trigger.metric),
             comparator = trigger.comparator.name,
             thresholdValue = trigger.thresholdValue,
             consecutive = MetricThreshold.sanitizeConsecutive(trigger.consecutive),
@@ -351,7 +353,8 @@ object SceneCanonical {
                 device = SceneDeviceRefDto(platform = "android", externalId = mac),
                 deviceType = type,
                 metric = SceneMetricConditionDto(
-                    metric = metric,
+                    // 上传前归一：后端 v0.29.0 已把别名写库修好，客户端也只发 canonical。
+                    metric = ReadingMetrics.normalize(metric),
                     comparator = comparatorCode(comparator),
                     threshold = thresholdValue,
                     consecutive = MetricThreshold.sanitizeConsecutive(consecutive),

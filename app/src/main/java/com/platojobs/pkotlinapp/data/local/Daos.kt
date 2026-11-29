@@ -164,6 +164,25 @@ interface DeviceDao {
     @Query("DELETE FROM devices WHERE shared = 1 AND householdId = :householdId")
     suspend fun deleteSharedForHousehold(householdId: Long)
 
+    /**
+     * 设备已被服务端移出当前家庭：清除本地归属，避免旧家庭继续显示该设备。
+     * 待上报的房间/家庭变更（pending*）与共享设备由各自的清理路径处理，这里跳过。
+     */
+    @Query(
+        "UPDATE devices SET householdId = NULL, roomId = NULL, remoteRoomId = NULL " +
+            "WHERE householdId = :householdId AND shared = 0 " +
+            "AND pendingRoomPatch = 0 AND pendingHouseholdRemoteId IS NULL",
+    )
+    suspend fun clearStaleHouseholdAssignments(householdId: Long)
+
+    @Query(
+        "UPDATE devices SET householdId = NULL, roomId = NULL, remoteRoomId = NULL " +
+            "WHERE householdId = :householdId AND shared = 0 " +
+            "AND pendingRoomPatch = 0 AND pendingHouseholdRemoteId IS NULL " +
+            "AND mac NOT IN (:keepMacs)",
+    )
+    suspend fun clearStaleHouseholdAssignmentsExcept(householdId: Long, keepMacs: List<String>)
+
     /** 重新登录 / 切换账号时清空家庭与远端房间缓存，本机房间保留并等待重新合并。 */
     @Query(
         "UPDATE devices SET householdId = NULL, remoteRoomId = NULL, pendingRoomPatch = 0, " +
@@ -435,10 +454,10 @@ interface ReadingDao {
     fun observeMetrics(deviceId: String): Flow<List<String>>
 
     @Query(
-        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric = :metric " +
+        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric IN (:metrics) " +
             "ORDER BY recordedAt DESC LIMIT :limit",
     )
-    fun observeRecent(deviceId: String, metric: String, limit: Int): Flow<List<ReadingEntity>>
+    fun observeRecent(deviceId: String, metrics: List<String>, limit: Int): Flow<List<ReadingEntity>>
 
     /** 首页今日概览：本地当天窗口内的真实读数总量。 */
     @Query("SELECT COUNT(*) FROM readings WHERE recordedAt >= :from AND recordedAt < :to")
@@ -468,18 +487,18 @@ interface ReadingDao {
     )
     fun observeHourlyCountsBetween(from: Long, to: Long): Flow<List<HourCountRow>>
 
-    /** 每台设备某个指标的最新一条读数（首页低电量下钻/统计）。 */
+    /** 每台设备某个指标的最新一条读数（首页低电量下钻/统计）；按别名集合兼容旧数据。 */
     @Query(
         """
         SELECT r.* FROM readings r
         INNER JOIN (
             SELECT deviceId, MAX(recordedAt) AS maxAt FROM readings
-            WHERE metric = :metric GROUP BY deviceId
+            WHERE metric IN (:metrics) GROUP BY deviceId
         ) m ON r.deviceId = m.deviceId AND r.recordedAt = m.maxAt
-        WHERE r.metric = :metric
+        WHERE r.metric IN (:metrics)
         """,
     )
-    fun observeLatestPerDeviceMetric(metric: String): Flow<List<ReadingEntity>>
+    fun observeLatestPerDeviceMetric(metrics: List<String>): Flow<List<ReadingEntity>>
 
     /**
      * 每台设备最近一条读数（首页卡片展示；同一时刻多条时由调用方取第一条）。
@@ -497,25 +516,25 @@ interface ReadingDao {
     fun observeLatestPerDevice(): Flow<List<ReadingEntity>>
 
     @Query(
-        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric = :metric " +
+        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric IN (:metrics) " +
             "ORDER BY recordedAt DESC LIMIT :limit",
     )
-    suspend fun getRecent(deviceId: String, metric: String, limit: Int): List<ReadingEntity>
+    suspend fun getRecent(deviceId: String, metrics: List<String>, limit: Int): List<ReadingEntity>
 
     @Query(
-        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric = :metric " +
+        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric IN (:metrics) " +
             "AND recordedAt >= :from ORDER BY recordedAt ASC",
     )
-    suspend fun getSince(deviceId: String, metric: String, from: Long): List<ReadingEntity>
+    suspend fun getSince(deviceId: String, metrics: List<String>, from: Long): List<ReadingEntity>
 
     /** 导出用：闭区间内的本地读数，按时间正序。 */
     @Query(
-        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric = :metric " +
+        "SELECT * FROM readings WHERE deviceId = :deviceId AND metric IN (:metrics) " +
             "AND recordedAt >= :from AND recordedAt <= :to ORDER BY recordedAt ASC, id ASC",
     )
     suspend fun getBetween(
         deviceId: String,
-        metric: String,
+        metrics: List<String>,
         from: Long,
         to: Long,
     ): List<ReadingEntity>
@@ -824,7 +843,12 @@ interface SceneDao {
 
     /** 用规范化 JSON 重建执行投影；外部只读 scenes 的 JSON，不直接改投影。 */
     @Transaction
-    suspend fun replaceProjections(sceneId: Long, rule: RuleEntity?, actions: List<SceneActionEntity>) {
+    suspend fun replaceProjections(
+        sceneId: Long,
+        rule: RuleEntity?,
+        actions: List<SceneActionEntity>,
+        defaultCreatedAt: Long,
+    ) {
         deleteActions(sceneId)
         insertActions(actions.map { it.copy(sceneId = sceneId) })
         val previous = findRuleForScene(sceneId)
@@ -833,6 +857,7 @@ interface SceneDao {
             insertRule(
                 rule.copy(
                     sceneId = sceneId,
+                    createdAt = previous?.createdAt?.takeIf { it > 0 } ?: defaultCreatedAt,
                     lastTriggeredTimestamp = previous?.lastTriggeredTimestamp ?: 0,
                 ),
             )
@@ -868,7 +893,9 @@ interface SceneDao {
     @Query(
         "UPDATE rules SET type = :type, threshold = :threshold, metric = :metric, " +
             "comparator = :comparator, thresholdValue = :thresholdValue, " +
-            "consecutive = :consecutive, intervalMinutes = :intervalMinutes, enabled = :enabled " +
+            "consecutive = :consecutive, intervalMinutes = :intervalMinutes, enabled = :enabled, " +
+            "deviceMac = :deviceMac, offlineSeconds = :offlineSeconds, " +
+            "timeOfDay = :timeOfDay, timezone = :timezone, daysOfWeek = :daysOfWeek " +
             "WHERE sceneId = :sceneId",
     )
     suspend fun updateRuleForScene(
@@ -881,10 +908,22 @@ interface SceneDao {
         consecutive: Int,
         intervalMinutes: Int?,
         enabled: Boolean,
+        deviceMac: String?,
+        offlineSeconds: Int,
+        timeOfDay: String?,
+        timezone: String?,
+        daysOfWeek: String?,
     )
 
     @Query("UPDATE rules SET enabled = :enabled WHERE sceneId = :sceneId")
     suspend fun setRulesEnabled(sceneId: Long, enabled: Boolean)
+
+    /**
+     * 旧版本落库的定时场景规则 createdAt=0，升级后以当前时刻作为下限，
+     * 避免把「规则存在之前」的定时点补跑一次。
+     */
+    @Query("UPDATE rules SET createdAt = :timestamp WHERE type = 'SCHEDULE' AND createdAt = 0")
+    suspend fun backfillScheduleCreatedAt(timestamp: Long)
 
     @Query("DELETE FROM rules WHERE sceneId = :sceneId")
     suspend fun deleteRules(sceneId: Long)
@@ -932,6 +971,11 @@ interface SceneDao {
                     consecutive = rule.consecutive,
                     intervalMinutes = rule.intervalMinutes,
                     enabled = enabled,
+                    deviceMac = rule.deviceMac,
+                    offlineSeconds = rule.offlineSeconds,
+                    timeOfDay = rule.timeOfDay,
+                    timezone = rule.timezone,
+                    daysOfWeek = rule.daysOfWeek,
                 )
             }
         }

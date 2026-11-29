@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -240,15 +241,14 @@ class HomeViewModel(
 
     /**
      * 设备状态：本机已连接优先，其余按服务端 presence 的 15 分钟窗口分档，
-     * unknown 单独一档；都不宣称「设备在线」；
-     * 未分配房间走 SQL 计数，低电量用每设备最新电量读数。
+     * unknown 单独一档；都不宣称「设备在线」；低电量用每设备最新电量读数。
+     *
+     * 「未分配房间」必须和首页设备列表一样按当前家庭过滤：全库计数会把
+     * 别的家庭的设备算进来，出现「当前家庭 0 台、未分配 6 台」的自相矛盾。
      */
-    private val deviceAggregates = combine(
-        deviceRepository.observeUnassignedRoomCount(),
-        readingRepository.observeLatestPerDeviceMetric(ReadingMetrics.BATTERY),
-    ) { unassigned, batteryReadings ->
-        DeviceAggregate(unassigned, batteryReadings)
-    }
+    private val deviceAggregates = readingRepository
+        .observeLatestPerDeviceMetric(ReadingMetrics.BATTERY)
+        .map { DeviceAggregate(it) }
 
     /** 最近活动：最近同步时间与最近一次场景触发均来自真实记录。 */
     private val activityAggregates = combine(
@@ -305,9 +305,14 @@ class HomeViewModel(
             room.householdId == null || (currentLocalId != null && room.householdId == currentLocalId)
         }
         val visibleDevices = content.devices.filter { device ->
-            device.householdId == null ||
-                currentLocalId == null ||
-                device.householdId == currentLocalId
+            when {
+                currentLocalId == null -> true
+                // 只显示当前家庭的设备。登录后总同步可能先把别家设备落库但尚未映射家庭，
+                // 这些行（ownerUserId 已知）不能当成「未分配」混进当前家庭。
+                device.householdId != null -> device.householdId == currentLocalId
+                // 本机新建、尚未同步的设备还没有 ownerUserId，仍应出现在首页。
+                else -> device.ownerUserId == null
+            }
         }
         val visibleMacs = visibleDevices.mapTo(mutableSetOf()) { it.mac }
         val connectedMac = (connectionPack.connection as? BleConnectionState.Connected)?.mac
@@ -368,7 +373,7 @@ class HomeViewModel(
                 cloudRecentCount = cloudRecent.size,
                 cloudStaleCount = cloudStale.size,
                 cloudUnknownCount = cloudUnknown.size,
-                unassignedCount = device.unassigned,
+                unassignedCount = visibleDevices.count { it.roomId == null },
                 lowBatteryCount = lowBatteryMacs.size,
                 lowBatteryMacs = lowBatteryMacs,
                 latestSyncAt = activity.lastSyncAt,
@@ -648,7 +653,6 @@ class HomeViewModel(
     )
 
     private data class DeviceAggregate(
-        val unassigned: Int,
         val batteryReadings: List<Reading>,
     )
 

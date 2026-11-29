@@ -61,6 +61,9 @@ import com.platojobs.pkotlinapp.ui.common.applyHorizontalInsets
 import com.platojobs.pkotlinapp.ui.common.TimeFormat
 import com.platojobs.pkotlinapp.ui.common.applyTopInset
 import com.platojobs.pkotlinapp.ui.common.deviceLinkStatusText
+import com.platojobs.pkotlinapp.ui.common.formatReadingValue
+import com.platojobs.pkotlinapp.ui.common.knownDeviceTypeLabel
+import com.platojobs.pkotlinapp.ui.common.localisedCompatibility
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -440,10 +443,15 @@ class DeviceDetailActivity : AppCompatActivity() {
                 val unrecognizedKey = info.unrecognizedDeviceTypeKey()
                 binding.deviceTypeValue.text = when {
                     displayName != null -> displayName
-                    unrecognizedKey != null -> getString(
-                        R.string.detail_device_type_unrecognized,
-                        unrecognizedKey,
-                    )
+                    unrecognizedKey != null -> {
+                        // 已注册型号但本地目录缺失时，仍用内置中文名，别把契约 key 抛给用户。
+                        val known = knownDeviceTypeLabel(this, unrecognizedKey)
+                        if (known != null) {
+                            known
+                        } else {
+                            getString(R.string.detail_device_type_unrecognized, unrecognizedKey)
+                        }
+                    }
                     else -> getString(R.string.detail_device_type_unknown)
                 }
                 binding.firmwareValue.text =
@@ -474,7 +482,10 @@ class DeviceDetailActivity : AppCompatActivity() {
                     ?.let { getString(R.string.detail_cloud_last_seen_value, TimeFormat.relative(this, it)) }
                     ?: getString(R.string.detail_cloud_never_reported)
                 binding.compatibilityValue.text =
-                    info.compatibility?.displayLabel()?.takeIf { it.isNotBlank() } ?: unknown
+                    info.compatibility?.displayLabel()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { localisedCompatibility(this, it) }
+                        ?: unknown
             }
 
             is DeviceDetailViewModel.InfoState.Error -> {
@@ -746,7 +757,7 @@ class DeviceDetailActivity : AppCompatActivity() {
     }
 
     private fun formatChartValue(value: Double): String =
-        MetricThreshold.formatValue(value) + chartUnit
+        formatReadingValue(value, chartUnit)
 
     /** 导出：进度显示真实条数；成功后走系统分享，失败给可重试提示。 */
     private fun renderExport(state: ExportState) {
@@ -838,12 +849,8 @@ class DeviceDetailActivity : AppCompatActivity() {
 
     private fun formatMeasure(value: Double?, unit: String): String {
         if (value == null || !value.isFinite()) return getString(R.string.detail_unknown_value)
-        val number = if (kotlin.math.abs(value - value.toLong()) < 0.05) {
-            String.format(Locale.getDefault(), "%.0f", value)
-        } else {
-            String.format(Locale.getDefault(), "%.1f", value)
-        }
-        return if (unit.isBlank()) number else number + unit
+        // 与首页卡片/图表共用同一单位映射与空格规则，避免「1012.6hectopascal」这种长串。
+        return formatReadingValue(value, unit)
     }
 
     private fun metricLabel(metric: String): String = when (ReadingMetrics.displayAlias(metric)) {
@@ -853,6 +860,11 @@ class DeviceDetailActivity : AppCompatActivity() {
         ReadingMetrics.HEART_RATE -> getString(R.string.readings_metric_heart_rate)
         ReadingMetrics.CO2 -> getString(R.string.readings_metric_co2)
         ReadingMetrics.PRESSURE -> getString(R.string.readings_metric_pressure)
+        ReadingMetrics.CADENCE -> getString(R.string.readings_metric_cadence)
+        ReadingMetrics.WHEEL_SPEED -> getString(R.string.readings_metric_wheel_speed)
+        ReadingMetrics.WEIGHT -> getString(R.string.readings_metric_weight)
+        ReadingMetrics.BODY_FAT -> getString(R.string.readings_metric_body_fat)
+        ReadingMetrics.BMI -> getString(R.string.readings_metric_bmi)
         else -> if (metric.isBlank()) {
             getString(R.string.readings_metric_other)
         } else {

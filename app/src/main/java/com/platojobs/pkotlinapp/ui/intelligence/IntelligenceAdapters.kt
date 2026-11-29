@@ -67,6 +67,11 @@ private fun metricLabel(context: android.content.Context, metric: String?): Stri
             ReadingMetrics.HEART_RATE -> R.string.readings_metric_heart_rate
             ReadingMetrics.CO2 -> R.string.readings_metric_co2
             ReadingMetrics.PRESSURE -> R.string.readings_metric_pressure
+            ReadingMetrics.CADENCE -> R.string.readings_metric_cadence
+            ReadingMetrics.WHEEL_SPEED -> R.string.readings_metric_wheel_speed
+            ReadingMetrics.WEIGHT -> R.string.readings_metric_weight
+            ReadingMetrics.BODY_FAT -> R.string.readings_metric_body_fat
+            ReadingMetrics.BMI -> R.string.readings_metric_bmi
             else -> R.string.readings_metric_other
         },
     )
@@ -443,13 +448,27 @@ fun sceneTriggerLabel(context: Context, scene: Scene): String {
         is SceneTrigger.Schedule ->
             if (trigger.timeOfDay != null) {
                 context.getString(
-                    R.string.scene_trigger_summary_schedule_at,
+                    R.string.scene_schedule_summary,
+                    scheduleDayLabel(context, trigger.daysOfWeek),
                     trigger.timeOfDay,
                     trigger.timezone,
                 )
             } else {
                 context.getString(R.string.scene_trigger_summary_schedule, trigger.intervalMinutes)
             }
+    }
+}
+
+/** 时刻型定时的星期口径，避免「周一至周五」被写成「每天」。 */
+private fun scheduleDayLabel(context: Context, days: Set<Int>): String = when {
+    days.isEmpty() || days.size == 7 -> context.getString(R.string.scene_schedule_every_day)
+    days == setOf(1, 2, 3, 4, 5) -> context.getString(R.string.scene_schedule_workdays)
+    else -> {
+        val labels = context.resources.getStringArray(R.array.scene_weekday_short)
+        val separator = context.getString(R.string.scene_weekday_separator)
+        days.sorted().joinToString(separator) { day ->
+            labels.getOrElse(day - 1) { day.toString() }
+        }
     }
 }
 

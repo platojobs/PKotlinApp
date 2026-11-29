@@ -688,11 +688,23 @@ class ProfileFragment : Fragment() {
                 if (canManage) R.string.household_member_capability_owner
                 else R.string.household_member_capability_member,
             )
-            val row = memberRow(
-                getString(R.string.household_member_row_capability, name, role, selfMark, capability),
+            val baseText = getString(
+                R.string.household_member_row_capability,
+                name,
+                role,
+                selfMark,
+                capability,
             )
             // 服务端 isSelf 标记「这一行是我」：自己的行不出现移除/转让入口。
             val actionable = capabilities.canRemoveMembers && !member.isSelf && !isOwnerRow
+            // 移除/转让目前挂在长按上；把入口写在行内，避免只有隐藏手势、用户找不到。
+            val row = memberRow(
+                if (actionable) {
+                    getString(R.string.household_member_row_manage_hint, baseText)
+                } else {
+                    baseText
+                },
+            )
             if (actionable) {
                 row.isLongClickable = true
                 row.setOnLongClickListener {
@@ -1243,13 +1255,15 @@ class ProfileFragment : Fragment() {
             if (status.resyncedAt != null) View.VISIBLE else View.GONE
 
         val sessionExpiresAt = viewModel.sessionExpiresAt()
-        binding.sessionExpiresAt.text = if (sessionExpiresAt == null) {
-            getString(R.string.profile_session_expires_unknown)
-        } else {
-            getString(
+        // 登录失效后本地到期时间会被清空；此时不能显示「未登录」，否则和下方
+        //「登录已失效，同步已暂停」自相矛盾。
+        binding.sessionExpiresAt.text = when {
+            sessionExpiresAt != null -> getString(
                 R.string.profile_session_expires,
                 TimeFormat.date(requireContext(), sessionExpiresAt),
             )
+            status.authExpired -> getString(R.string.profile_session_expires_expired)
+            else -> getString(R.string.profile_session_expires_unknown)
         }
         binding.syncLocalOnly.visibility = if (status.localOnly) View.VISIBLE else View.GONE
 

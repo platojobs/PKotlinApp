@@ -15,6 +15,7 @@ import com.platojobs.pkotlinapp.data.remote.SceneActionDto
 import com.platojobs.pkotlinapp.data.remote.SceneBoolFieldDto
 import com.platojobs.pkotlinapp.data.remote.SceneDeviceRefDto
 import com.platojobs.pkotlinapp.data.remote.SceneInputDto
+import com.platojobs.pkotlinapp.data.remote.SceneMetricConditionDto
 import com.platojobs.pkotlinapp.data.remote.ScenePatchDto
 import com.platojobs.pkotlinapp.data.remote.SceneStringFieldDto
 import com.platojobs.pkotlinapp.data.remote.SceneTimestamps
@@ -34,6 +35,7 @@ import com.platojobs.pkotlinapp.data.sync.TokenStore
 import com.platojobs.pkotlinapp.data.sync.toSyncChangeEntry
 import com.platojobs.pkotlinapp.data.sync.toDomain
 import com.platojobs.pkotlinapp.data.sync.toPushDto
+import com.platojobs.pkotlinapp.domain.scene.SceneTrigger
 import com.platojobs.pkotlinapp.domain.sync.Rfc3339
 import com.platojobs.pkotlinapp.domain.sync.SyncRecord
 import com.squareup.moshi.Types
@@ -81,7 +83,7 @@ class E2eContractTest {
     private val backendVersion = (
         System.getProperty("e2eBackendVersion")
             ?: System.getenv("E2E_BACKEND_VERSION")
-            ?: "0.27.0"
+            ?: "0.29.0"
         ).removePrefix("v")
     private val apiBase = "$baseUrl/api/v1"
 
@@ -926,7 +928,8 @@ class E2eContractTest {
             )
             assertEquals(200, result.code)
             val summary = readingSummaryAdapter.fromJson(result.body) ?: error("empty body")
-            assertEquals("temperature", summary.metric)
+            // 别名写入后端后按 canonical 返回（契约 0.24.0）。
+            assertEquals("temperature_celsius", summary.metric)
             assertEquals(2, summary.count)
             assertEquals(21.5, summary.min!!, 0.001)
             assertEquals(22.0, summary.max!!, 0.001)
@@ -957,7 +960,7 @@ class E2eContractTest {
             )
             assertEquals(200, result.code)
             val series = readingSeriesAdapter.fromJson(result.body) ?: error("empty body")
-            assertEquals("temperature", series.metric)
+            assertEquals("temperature_celsius", series.metric)
             assertEquals("1h", series.bucket)
             assertEquals("°C", series.unit)
             val buckets = series.buckets.orEmpty()
@@ -1003,7 +1006,7 @@ class E2eContractTest {
             val items = metrics.items.orEmpty()
             assertEquals(2, items.size)
             // temperature 最新一条在 now-30s，heart_rate 在 now-45s → 温度在前。
-            assertEquals("temperature", items[0].metric)
+            assertEquals("temperature_celsius", items[0].metric)
             assertEquals("heart_rate", items[1].metric)
             assertEquals(2L, items[0].count)
             assertEquals(1L, items[1].count)
@@ -1027,7 +1030,7 @@ class E2eContractTest {
             )
             val latest = runBlocking { remote.latest("android", externalId) }
             assertNotNull(latest)
-            assertEquals("temperature", latest!!.metric)
+            assertEquals("temperature_celsius", latest!!.metric)
             assertEquals(22.0, latest.value, 0.001)
             assertEquals("°C", latest.unit)
             val expectedAt = now - 30_000
@@ -1035,6 +1038,39 @@ class E2eContractTest {
                 "recordedAt ${latest.recordedAt} should be near $expectedAt",
                 latest.recordedAt in (expectedAt - 1_000)..(expectedAt + 1_000),
             )
+        }
+
+        step("readings: alias is stored as canonical and unknown metric is preserved") {
+            val unknownMetric = "leaf_moisture_raw"
+            val unknownId = UUID.randomUUID().toString()
+            val body = """
+                {"clientId":"e2e-readings-client","devices":[],"readings":[
+                  {"id":"$unknownId","platform":"android","externalId":"$externalId",
+                   "metric":"$unknownMetric","value":12.5,"unit":"%",
+                   "recordedAt":"${Rfc3339.format(now)}"}
+                ]}
+            """.trimIndent()
+            assertEquals(200, push(body, user.token, "e2e-readings-unknown-${UUID.randomUUID()}").code)
+
+            // 别名 temperature 写入后必须按 canonical 读回。
+            val aliased = get(
+                "/my/devices/android/$externalId/readings?metric=temperature&limit=100",
+                user.token,
+            )
+            assertEquals(200, aliased.code)
+            val aliasedItems = readingPageAdapter.fromJson(aliased.body)!!.items.orEmpty()
+            assertEquals(2, aliasedItems.size)
+            assertTrue(aliasedItems.all { it.metric == "temperature_celsius" })
+
+            // 未知指标原样保留，绝不折叠成 other。
+            val unknown = get(
+                "/my/devices/android/$externalId/readings?metric=$unknownMetric&limit=100",
+                user.token,
+            )
+            assertEquals(200, unknown.code)
+            val unknownItems = readingPageAdapter.fromJson(unknown.body)!!.items.orEmpty()
+            assertEquals(1, unknownItems.size)
+            assertEquals(unknownMetric, unknownItems.single().metric)
         }
 
         println("[E2E] SUMMARY: readings contract cases passed")
@@ -2487,6 +2523,42 @@ class E2eContractTest {
             created.remoteId,
             runBlocking { scenes.list() }.single { it.name == "Postgres 离线提醒" }.remoteId,
         )
+
+        // 指标 id 归一（契约 0.24.0）：带别名的场景创建必须落 canonical，
+        // 否则 Android / iOS 同义场景会匹配不到同一个指标。
+        val metricScene = captureStep("scene: alias metric is normalized to canonical on create") {
+            runBlocking {
+                val scene = scenes.create(
+                    SceneInputDto(
+                        name = "Postgres 温度提醒",
+                        enabled = true,
+                        cooldownSeconds = 300,
+                        trigger = SceneTriggerDto(
+                            kind = "metric_threshold",
+                            device = SceneDeviceRefDto(platform = "android", externalId = externalId),
+                            deviceType = "environmental_sensor",
+                            metric = SceneMetricConditionDto(
+                                metric = "Temperature",
+                                comparator = "gt",
+                                threshold = 30.0,
+                                consecutive = 2,
+                            ),
+                        ),
+                        actions = listOf(SceneActionDto(kind = "log", message = "{device} 温度过高", level = "warn")),
+                    ),
+                )
+                val trigger = scene.trigger as SceneTrigger.MetricThreshold
+                assertEquals("temperature_celsius", trigger.metric)
+                scene
+            }
+        }
+        assertEquals(
+            "列表读回也必须是 canonical",
+            "temperature_celsius",
+            (runBlocking { scenes.list() }.single { it.remoteId == metricScene.remoteId }.trigger
+                as SceneTrigger.MetricThreshold).metric,
+        )
+        runBlocking { scenes.delete(metricScene.remoteId) }
 
         val nameAt = SceneTimestamps.format(System.currentTimeMillis() + 10_000)
         val enabledAt = SceneTimestamps.format(System.currentTimeMillis() + 20_000)

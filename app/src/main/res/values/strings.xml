@@ -149,6 +149,12 @@
     <string name="detail_unknown_value">未知</string>
     <string name="detail_device_type_unknown">型号未知</string>
     <string name="detail_device_type_unrecognized">%1$s（未识别的型号）</string>
+    <string name="device_type_environmental_sensor">环境传感器</string>
+    <string name="device_type_heart_rate_monitor">心率监测器</string>
+    <string name="device_type_cycling_speed_cadence">骑行速度/踏频计</string>
+    <string name="device_type_smart_scale">智能体重秤</string>
+    <string name="device_type_nordic_uart">通用蓝牙串口设备</string>
+    <string name="compatibility_ble_gatt">低功耗蓝牙</string>
     <string name="device_edit_action">编辑别名与分组</string>
     <string name="device_edit_title">编辑设备</string>
     <string name="device_remove_action">移除设备</string>
@@ -172,9 +178,9 @@
     <string name="detail_cloud_never_reported">从未上报过读数</string>
     <string name="detail_compatibility">兼容性</string>
     <string name="detail_offline_hint">网络不可用，以下为本地缓存数据。</string>
-    <string name="detail_security_title">Android 16 安全事件</string>
-    <string name="detail_security_hint">监听 ACTION_KEY_MISSING 与 ACTION_ENCRYPTION_CHANGE，收到绑定丢失广播后会禁止自动重连。</string>
-    <string name="detail_encryption_idle">尚未收到加密状态广播</string>
+    <string name="detail_security_title">连接安全</string>
+    <string name="detail_security_hint">已监听蓝牙密钥丢失与加密状态变化；收到密钥丢失提示后会暂停自动重连，需重新配对。</string>
+    <string name="detail_encryption_idle">尚未收到安全事件</string>
     <string name="detail_encryption_enabled">已加密</string>
     <string name="detail_encryption_disabled">未加密</string>
     <string name="detail_encryption_changed">最近一次加密广播：%1$s</string>
@@ -280,6 +286,7 @@
     <string name="profile_sync_resynced">云端变更记录已过期，已重新全量同步（%1$s）</string>
     <string name="profile_session_expires">会话到期：%1$s（只读）</string>
     <string name="profile_session_expires_unknown">会话到期：未登录</string>
+    <string name="profile_session_expires_expired">会话到期：已过期（只读）</string>
     <string name="profile_sync_error_conflict">存在未解决的同步冲突，请稍后重试</string>
     <string name="profile_sync_error_server">服务端暂时不可用，请稍后重试</string>
     <string name="profile_sync_error_unknown">未知错误，请稍后重试</string>
@@ -476,6 +483,11 @@
     <string name="readings_metric_heart_rate">心率</string>
     <string name="readings_metric_co2">二氧化碳</string>
     <string name="readings_metric_pressure">气压</string>
+    <string name="readings_metric_cadence">踏频</string>
+    <string name="readings_metric_wheel_speed">轮速</string>
+    <string name="readings_metric_weight">体重</string>
+    <string name="readings_metric_body_fat">体脂率</string>
+    <string name="readings_metric_bmi">BMI</string>
     <string name="readings_metric_other">其他</string>
     <string name="readings_metric_other_with_key">其他（%1$s）</string>
 
@@ -553,7 +565,7 @@
     <string name="account_claim_invalid">码无效或已过期</string>
     <string name="account_claim_rate_limited">尝试过于频繁，请稍后再试</string>
     <string name="account_claim_rate_limited_seconds">尝试过于频繁，请 %1$d 秒后再试</string>
-    <string name="account_claim_success">接管成功，本机数据已重新排队同步（账号 %1$s）</string>
+    <string name="account_claim_success">接管成功，正在同步账号数据…</string>
 
     <!-- 设备会话（退出当前会话 / 吊销其它设备） -->
     <string name="account_session_title">设备会话</string>
@@ -687,7 +699,7 @@
     <string name="intelligence_events_empty_title">还没有触发记录</string>
     <string name="intelligence_events_empty_hint">规则命中后会在这里留下真实记录</string>
     <string name="intelligence_scenes_title">场景</string>
-    <string name="intelligence_scenes_hint">场景按匿名账号同步；离线时先保存在本机，恢复网络后上传</string>
+    <string name="intelligence_scenes_hint">场景随账号同步；离线时先保存在本机，恢复网络后上传</string>
     <string name="intelligence_scenes_empty_title">还没有场景</string>
     <string name="intelligence_scenes_empty_hint">把连接设备、开始采集、静音告警等动作组合起来，一键执行</string>
     <string name="intelligence_scenes_add">新建场景</string>
@@ -787,6 +799,11 @@
     <string name="scene_trigger_summary_metric">%1$s %2$s %3$s</string>
     <string name="scene_trigger_summary_schedule">每 %1$d 分钟</string>
     <string name="scene_trigger_summary_schedule_at">每天 %1$s（%2$s）</string>
+    <string name="scene_schedule_summary">%1$s %2$s（%3$s）</string>
+    <string name="scene_schedule_every_day">每天</string>
+    <string name="scene_schedule_workdays">工作日</string>
+    <string name="scene_weekday_separator">、</string>
+    <string name="scene_schedule_edit_locked_hint">时间与星期由云端场景同步；当前版本可编辑名称、动作与启用状态。</string>
     <string name="scene_trigger_summary_device_offline">设备离线超过 %1$d 秒</string>
     <string name="scene_trigger_type_device_offline">设备离线</string>
     <string name="scene_device_missing_badge">设备已移除</string>
@@ -837,11 +854,11 @@
 
     <!-- 首页真实聚合 -->
     <string name="home_today_title">今日概览</string>
-    <string name="home_today_readings">今日读数</string>
+    <string name="home_today_readings">本机今日读数</string>
     <string name="home_today_violations">越界 %1$d 次</string>
-    <string name="home_today_metrics_empty">今日暂无读数</string>
+    <string name="home_today_metrics_empty">本机今日暂无读数</string>
     <string name="home_today_metric_row">%1$s %2$d</string>
-    <string name="home_today_hourly_desc">今日读数按小时分布，峰值 %1$d 点 %2$d 条</string>
+    <string name="home_today_hourly_desc">本机今日读数按小时分布，峰值 %1$d 点 %2$d 条</string>
     <string name="home_device_status_title">设备状态</string>
     <string name="home_status_local_connected">本机已连接</string>
     <string name="home_status_cloud_recent">15 分钟内上报</string>
@@ -871,6 +888,7 @@
     <string name="room_delete_message">删除「%1$s」后，房间内设备会回到未分配。</string>
     <string name="room_name_hint">房间名称</string>
     <string name="room_device_count">共 %1$d 台设备</string>
+    <string name="home_switch_household">切换家庭</string>
     <string name="room_empty_title">还没有房间</string>
     <string name="room_empty_hint">创建房间后，可按房间整理设备</string>
     <string name="room_no_devices">该房间暂无设备</string>
@@ -918,6 +936,7 @@
     <string name="household_members_empty">暂无成员信息（未同步）</string>
     <string name="household_member_row">%1$s · %2$s%3$s</string>
     <string name="household_member_row_capability">%1$s · %2$s%3$s · %4$s</string>
+    <string name="household_member_row_manage_hint">%1$s（长按管理）</string>
     <string name="household_member_capability_owner">可管理家庭与成员</string>
     <string name="household_member_capability_member">可使用共享设备</string>
     <string name="household_permission_owner">你当前是所有者：可改名、邀请成员、管理成员与房间。</string>
@@ -991,4 +1010,13 @@
     <string name="household_move_pick_title">移入哪个家庭</string>
     <string name="household_move_done">已移入「%1$s」</string>
     <string name="household_move_queued">已移入「%1$s」，同步后生效</string>
+    <string-array name="scene_weekday_short">
+        <item>周一</item>
+        <item>周二</item>
+        <item>周三</item>
+        <item>周四</item>
+        <item>周五</item>
+        <item>周六</item>
+        <item>周日</item>
+    </string-array>
 </resources>

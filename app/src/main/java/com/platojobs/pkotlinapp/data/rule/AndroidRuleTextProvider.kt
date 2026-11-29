@@ -48,6 +48,11 @@ class AndroidRuleTextProvider(private val context: Context) : RuleTextProvider {
             ReadingMetrics.HEART_RATE -> R.string.readings_metric_heart_rate
             ReadingMetrics.CO2 -> R.string.readings_metric_co2
             ReadingMetrics.PRESSURE -> R.string.readings_metric_pressure
+            ReadingMetrics.CADENCE -> R.string.readings_metric_cadence
+            ReadingMetrics.WHEEL_SPEED -> R.string.readings_metric_wheel_speed
+            ReadingMetrics.WEIGHT -> R.string.readings_metric_weight
+            ReadingMetrics.BODY_FAT -> R.string.readings_metric_body_fat
+            ReadingMetrics.BMI -> R.string.readings_metric_bmi
             else -> R.string.readings_metric_other
         },
     )

@@ -31,6 +31,8 @@ import com.platojobs.pkotlinapp.ui.common.ThreeStateHost
 import com.platojobs.pkotlinapp.ui.common.applyBottomInsetPadding
 import com.platojobs.pkotlinapp.ui.common.applyHorizontalInsets
 import com.platojobs.pkotlinapp.ui.common.applyTopInset
+import com.platojobs.pkotlinapp.ui.common.localisedCompatibility
+import com.platojobs.pkotlinapp.ui.common.readingMetricLabel
 import com.platojobs.pkotlinapp.ui.detail.DeviceDetailActivity
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -168,12 +170,14 @@ class ProductDetailActivity : AppCompatActivity() {
 
     private fun renderCompatibility(product: DeviceTypeCatalogItem) {
         val compatibility = product.compatibility
-        val label = compatibility?.displayLabel().orEmpty()
+        val label = localisedCompatibility(this, compatibility?.displayLabel().orEmpty())
         val features = compatibility?.features.orEmpty()
         val merged = if (features.isEmpty()) {
             label
         } else {
-            listOf(label, getString(R.string.product_detail_features, features.joinToString(" · ")))
+            // features 里是契约指标 key，展示前同样归一为本地名称。
+            val featureText = features.joinToString(" · ") { readingMetricLabel(this, it) }
+            listOf(label, getString(R.string.product_detail_features, featureText))
                 .filter { it.isNotBlank() }
                 .joinToString("\n")
         }

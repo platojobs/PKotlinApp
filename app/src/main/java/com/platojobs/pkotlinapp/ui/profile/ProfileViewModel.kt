@@ -320,11 +320,24 @@ class ProfileViewModel(
         viewModelScope.launch {
             _claiming.value = true
             try {
-                val account = accountService.claim(code)
-                _accountMessage.emit(
-                    appContext.getString(R.string.account_claim_success, account.userId),
-                )
+                accountService.claim(code)
+                _accountMessage.emit(appContext.getString(R.string.account_claim_success))
                 refreshPermissions()
+                // 接管只换了 token；不立即同步会让首页继续显示旧账号的空数据，
+                // 看起来像「设备丢了」。这里主动拉取一次，并把结果如实告知。
+                runCatching { syncManager.manualSync() }
+                    .onSuccess { outcome ->
+                        // 家庭结构同步会补齐房间与设备归属映射，避免接管后设备落在「未分配」。
+                        runCatching { householdRepository.syncAll() }
+                        _syncMessage.emit(
+                            appContext.getString(
+                                R.string.profile_sync_success,
+                                outcome.pushed,
+                                outcome.pulled,
+                            ),
+                        )
+                    }
+                    .onFailure { _syncMessage.emit(failureText(it)) }
             } catch (e: Exception) {
                 _accountMessage.emit(accountErrorText(e))
             } finally {

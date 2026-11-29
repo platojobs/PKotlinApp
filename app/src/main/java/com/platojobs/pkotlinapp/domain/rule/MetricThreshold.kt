@@ -22,6 +22,11 @@ object MetricThreshold {
             ReadingMetrics.HEART_RATE -> "bpm"
             ReadingMetrics.CO2 -> "ppm"
             ReadingMetrics.PRESSURE -> "hPa"
+            ReadingMetrics.CADENCE -> "rpm"
+            ReadingMetrics.WHEEL_SPEED -> "km/h"
+            ReadingMetrics.WEIGHT -> "kg"
+            ReadingMetrics.BODY_FAT -> "%"
+            ReadingMetrics.BMI -> "kg/m2"
             else -> rawUnit
         }
 

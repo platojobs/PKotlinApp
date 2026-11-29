@@ -72,10 +72,12 @@ class RuleEngine(
         if (!loaded) loadRules()
         if (!sample.value.isFinite()) return@withLock emptyList()
         val metric = ReadingMetrics.normalize(sample.metric)
-        if (metric == ReadingMetrics.OTHER) return@withLock emptyList()
+        // 旧规则/旧读数可能存的是别名（如 temperature），用 canonical 的别名集合匹配，
+        // 但事件与后续上传一律写 canonical。
+        val variants = ReadingMetrics.variants(metric).toSet()
         val matched = cachedRules.filter {
             it.type == RuleType.METRIC_THRESHOLD &&
-                it.metric == metric &&
+                it.metric in variants &&
                 it.matchesDevice(mac)
         }
         if (matched.isEmpty()) return@withLock emptyList()
@@ -157,6 +159,9 @@ class RuleEngine(
                     timezone = rule.timezone?.takeIf { it.isNotBlank() } ?: "UTC",
                     daysOfWeek = parseDays(rule.daysOfWeek),
                 ) ?: return@mapNotNull null
+                // 不回补规则在本机落库之前已经过去的时刻：
+                // 否则刚同步/新建一条「每天 18:30」的场景，会在下一次 tick 立刻执行。
+                if (rule.createdAt > 0 && occurrence < rule.createdAt) return@mapNotNull null
                 if (last >= occurrence) return@mapNotNull null
                 textProvider.scheduledAt(rule.timeOfDay.orEmpty(), rule.timezone.orEmpty())
             }

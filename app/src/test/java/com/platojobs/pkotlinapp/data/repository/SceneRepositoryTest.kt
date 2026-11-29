@@ -80,6 +80,29 @@ class SceneRepositoryTest {
     }
 
     @Test
+    fun `scene created with 温度 alias stores and returns canonical metric`() = runBlocking {
+        val dao = FakeSceneDao()
+        val repository = SceneRepositoryImpl(dao)
+
+        val id = repository.saveScene(
+            id = null,
+            name = "高温提醒",
+            actions = listOf(SceneAction(SceneActionType.NOTIFY)),
+            trigger = SceneTrigger.MetricThreshold(
+                metric = " Temperature ",
+                comparator = RuleComparator.GREATER,
+                thresholdValue = 30.0,
+            ),
+            enabled = true,
+        )
+
+        // 与 iOS 同义场景落到同一个 canonical id，规则才能匹配同一批读数。
+        assertEquals("temperature_celsius", dao.findRuleForScene(id)!!.metric)
+        val stored = repository.getScene(id)!!.trigger as SceneTrigger.MetricThreshold
+        assertEquals("temperature_celsius", stored.metric)
+    }
+
+    @Test
     fun `trigger rule is persisted for the engine and follows scene enable state`() = runBlocking {
         val dao = FakeSceneDao()
         val repository = SceneRepositoryImpl(dao)
@@ -101,17 +124,54 @@ class SceneRepositoryTest {
         // 落库的是一条真正的 rules 行，引擎可直接消费，不是平行配置。
         val rule = dao.findRuleForScene(id)!!
         assertEquals(RuleType.METRIC_THRESHOLD.name, rule.type)
-        assertEquals("temperature", rule.metric)
+        // 别名 temperature 必须归一为契约 canonical id，与 iOS 同一场景匹配同一指标。
+        assertEquals("temperature_celsius", rule.metric)
         assertEquals(30.0, rule.thresholdValue, 0.0)
         assertEquals(RuleComparator.GREATER.name, rule.comparator)
         assertEquals(id, rule.sceneId)
         assertTrue(rule.enabled)
 
-        assertEquals(trigger, repository.getScene(id)!!.trigger)
+        assertEquals(trigger.copy(metric = "temperature_celsius"), repository.getScene(id)!!.trigger)
 
         repository.setEnabled(id, false)
         assertFalse(repository.getScene(id)!!.enabled)
         assertFalse(dao.findRuleForScene(id)!!.enabled)
+    }
+
+    @Test
+    fun `editing schedule trigger rewrites time and weekday fields`() = runBlocking {
+        val dao = FakeSceneDao()
+        val repository = SceneRepositoryImpl(dao)
+        val id = repository.saveScene(
+            id = null,
+            name = "回家",
+            actions = listOf(SceneAction(SceneActionType.NOTIFY)),
+            trigger = SceneTrigger.Schedule(
+                timeOfDay = "18:30",
+                timezone = "Asia/Shanghai",
+                daysOfWeek = setOf(1, 2, 3, 4, 5),
+            ),
+            enabled = true,
+        )
+        assertEquals("18:30", dao.findRuleForScene(id)!!.timeOfDay)
+
+        repository.saveScene(
+            id = id,
+            name = "回家",
+            actions = listOf(SceneAction(SceneActionType.NOTIFY)),
+            trigger = SceneTrigger.Schedule(
+                timeOfDay = "20:15",
+                timezone = "Asia/Tokyo",
+                daysOfWeek = setOf(6, 7),
+            ),
+            enabled = true,
+        )
+
+        // 编辑触发条件必须同步改写规则列，否则引擎仍按旧时间/旧绑定执行。
+        val rule = dao.findRuleForScene(id)!!
+        assertEquals("20:15", rule.timeOfDay)
+        assertEquals("Asia/Tokyo", rule.timezone)
+        assertEquals("6,7", rule.daysOfWeek)
     }
 
     @Test
@@ -251,6 +311,11 @@ class SceneRepositoryTest {
             consecutive: Int,
             intervalMinutes: Int?,
             enabled: Boolean,
+            deviceMac: String?,
+            offlineSeconds: Int,
+            timeOfDay: String?,
+            timezone: String?,
+            daysOfWeek: String?,
         ) {
             val index = rules.indexOfFirst { it.sceneId == sceneId }
             if (index >= 0) {
@@ -263,7 +328,22 @@ class SceneRepositoryTest {
                     consecutive = consecutive,
                     intervalMinutes = intervalMinutes,
                     enabled = enabled,
+                    deviceMac = deviceMac,
+                    offlineSeconds = offlineSeconds,
+                    timeOfDay = timeOfDay,
+                    timezone = timezone,
+                    daysOfWeek = daysOfWeek,
                 )
+            }
+        }
+
+        override suspend fun backfillScheduleCreatedAt(timestamp: Long) {
+            rules.replaceAll {
+                if (it.type == RuleType.SCHEDULE.name && it.createdAt == 0L) {
+                    it.copy(createdAt = timestamp)
+                } else {
+                    it
+                }
             }
         }
 

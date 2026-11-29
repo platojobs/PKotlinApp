@@ -37,13 +37,15 @@ class ReadingRepositoryImpl(
     }
 
     override fun observeMetrics(deviceId: String): Flow<List<String>> =
-        dao.observeMetrics(deviceId)
+        dao.observeMetrics(deviceId).map { rows ->
+            rows.map(ReadingMetrics::normalize).distinct().sorted()
+        }
 
     override fun observeRecent(
         deviceId: String,
         metric: String,
         limit: Int,
-    ): Flow<List<Reading>> = dao.observeRecent(deviceId, metric, limit)
+    ): Flow<List<Reading>> = dao.observeRecent(deviceId, ReadingMetrics.variants(metric), limit)
         .map { rows -> rows.map(ReadingEntity::toDomain) }
 
     override fun observeLatestPerDevice(): Flow<List<Reading>> =
@@ -54,7 +56,10 @@ class ReadingRepositoryImpl(
 
     override fun observeMetricCountsBetween(from: Long, to: Long): Flow<List<MetricCount>> =
         dao.observeMetricCountsBetween(from, to).map { rows ->
-            rows.map { MetricCount(metric = it.metric, count = it.count) }
+            // 旧数据可能同时存在 temperature 与 temperature_celsius，展示前合并同一 canonical。
+            rows.groupBy { ReadingMetrics.normalize(it.metric) }
+                .map { (metric, counts) -> MetricCount(metric = metric, count = counts.sumOf { it.count }) }
+                .sortedWith(compareByDescending<MetricCount> { it.count }.thenBy { it.metric })
         }
 
     override fun observeHourlyCountsBetween(from: Long, to: Long): Flow<List<HourCount>> =
@@ -63,41 +68,47 @@ class ReadingRepositoryImpl(
         }
 
     override fun observeLatestPerDeviceMetric(metric: String): Flow<List<Reading>> =
-        dao.observeLatestPerDeviceMetric(metric).map { rows ->
+        dao.observeLatestPerDeviceMetric(ReadingMetrics.variants(metric)).map { rows ->
             rows.map(ReadingEntity::toDomain)
         }
 
     override suspend fun getRecent(deviceId: String, metric: String, limit: Int): List<Reading> =
-        dao.getRecent(deviceId, metric, limit).map(ReadingEntity::toDomain)
+        dao.getRecent(deviceId, ReadingMetrics.variants(metric), limit).map(ReadingEntity::toDomain)
 
     override suspend fun localMetrics(deviceId: String): List<ReadingMetric> =
-        dao.metricAggregates(deviceId).map { row ->
-            ReadingMetric(
-                metric = row.metric,
-                unit = row.unit.ifBlank { ReadingMetrics.unit(row.metric) },
-                count = row.count,
-                firstAt = row.firstAt,
-                lastAt = row.lastAt,
-            )
-        }
+        dao.metricAggregates(deviceId)
+            .groupBy { ReadingMetrics.normalize(it.metric) }
+            .map { (metric, rows) ->
+                ReadingMetric(
+                    metric = metric,
+                    unit = rows.firstOrNull { it.unit.isNotBlank() }?.unit
+                        ?: ReadingMetrics.unit(metric),
+                    count = rows.sumOf { it.count },
+                    firstAt = rows.minOf { it.firstAt },
+                    lastAt = rows.maxOf { it.lastAt },
+                )
+            }
+            .sortedByDescending { it.lastAt }
 
     override suspend fun readingsSince(
         deviceId: String,
         metric: String,
         from: Long,
-    ): List<Reading> = dao.getSince(deviceId, metric, from).map(ReadingEntity::toDomain)
+    ): List<Reading> = dao.getSince(deviceId, ReadingMetrics.variants(metric), from)
+        .map(ReadingEntity::toDomain)
 
     override suspend fun readingsBetween(
         deviceId: String,
         metric: String,
         from: Long,
         to: Long,
-    ): List<Reading> = dao.getBetween(deviceId, metric, from, to).map(ReadingEntity::toDomain)
+    ): List<Reading> = dao.getBetween(deviceId, ReadingMetrics.variants(metric), from, to)
+        .map(ReadingEntity::toDomain)
 
     override suspend fun summary(deviceId: String, metric: String, hours: Int): ReadingSummary {
         val end = now()
         val start = end - hours.coerceAtLeast(1) * 60L * 60L * 1000L
-        val rows = dao.getSince(deviceId, metric, start)
+        val rows = dao.getSince(deviceId, ReadingMetrics.variants(metric), start)
         if (rows.isEmpty()) {
             return ReadingSummary(
                 metric = metric,

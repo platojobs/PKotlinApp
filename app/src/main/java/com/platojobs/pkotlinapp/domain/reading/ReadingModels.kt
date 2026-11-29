@@ -3,58 +3,122 @@ package com.platojobs.pkotlinapp.domain.reading
 import java.util.UUID
 import kotlin.math.pow
 
-/** 服务端与本地统一的指标白名单；未知指标统一落到 [METRIC_OTHER] 并保留原始快照。 */
+/**
+ * 指标 id 唯一真值表来自后端 v0.29.0 / 契约 0.24.0 的 `x-metric-catalog`
+ * （`PJGoIoT/internal/metrics/metrics.go`）。这里不再维护第二套命名：
+ * - 常量就是 canonical id，可直接比较、落库、上传；
+ * - 别名归一规则与后端一致：忽略大小写，`-` 与空格视为 `_`，连续 `_` 折叠，首尾 `_` 忽略；
+ * - 命中别名返回 canonical；未命中原样保留（只 trim），绝不折叠成 other。
+ *
+ * [BATTERY] / [CO2] 是契约目录尚未收录、但本机 BLE 与旧规则真实产出的指标：
+ * 保留固定 id，避免被当成未知指标而丢掉低电量/环境告警。
+ */
 object ReadingMetrics {
-    const val TEMPERATURE = "temperature"
-    const val HUMIDITY = "humidity"
-    const val BATTERY = "battery"
+    const val TEMPERATURE = "temperature_celsius"
+    const val HUMIDITY = "relative_humidity"
+    const val PRESSURE = "pressure_hpa"
+    const val CADENCE = "cadence_rpm"
+    const val WHEEL_SPEED = "wheel_speed_kmh"
     const val HEART_RATE = "heart_rate"
+    const val WEIGHT = "weight_kg"
+    const val BODY_FAT = "body_fat_percent"
+    const val BMI = "bmi"
+
+    const val BATTERY = "battery"
     const val CO2 = "co2"
-    const val PRESSURE = "pressure"
+
+    /** 无指标名的裸数值（NUS 纯数字行）：没有可比的指标身份。 */
     const val OTHER = "other"
 
-    val ALL = listOf(TEMPERATURE, HUMIDITY, BATTERY, HEART_RATE, CO2, PRESSURE, OTHER)
+    val ALL = listOf(
+        TEMPERATURE,
+        HUMIDITY,
+        PRESSURE,
+        CADENCE,
+        WHEEL_SPEED,
+        HEART_RATE,
+        WEIGHT,
+        BODY_FAT,
+        BMI,
+        BATTERY,
+        CO2,
+        OTHER,
+    )
 
-    /** 宽松归一化：兼容 `heart-rate`、`heartrate` 等常见写法，未知值落到 other。 */
-    fun normalize(raw: String): String {
-        val key = raw.trim().lowercase().replace('-', '_').replace(' ', '_')
-        return when (key) {
-            TEMPERATURE, "temp" -> TEMPERATURE
-            HUMIDITY, "hum" -> HUMIDITY
-            BATTERY, "batt" -> BATTERY
-            HEART_RATE, "heartrate", "hr" -> HEART_RATE
-            CO2, "co_2" -> CO2
-            PRESSURE, "press" -> PRESSURE
-            else -> OTHER
-        }.takeIf { it in ALL } ?: OTHER
-    }
+    /** canonical id -> 别名（含 canonical 自身）。与后端 metrics.Variants 等价。 */
+    private val aliasesByCanonical: Map<String, List<String>> = mapOf(
+        TEMPERATURE to listOf(TEMPERATURE, "temperature", "temp", "temp_c", "temperature_c"),
+        HUMIDITY to listOf(HUMIDITY, "humidity", "hum", "rh"),
+        PRESSURE to listOf(PRESSURE, "pressure", "press"),
+        CADENCE to listOf(CADENCE, "cadence", "rpm", "cadence_per_min"),
+        WHEEL_SPEED to listOf(WHEEL_SPEED, "wheel_speed", "speed_kmh", "speed"),
+        HEART_RATE to listOf(HEART_RATE, "heart_rate_bpm", "heartrate", "hr", "bpm"),
+        WEIGHT to listOf(WEIGHT, "weight", "weight_kilograms"),
+        BODY_FAT to listOf(BODY_FAT, "body_fat", "body_fat_rate", "fat_percent"),
+        BMI to listOf(BMI, "body_mass_index"),
+        BATTERY to listOf(BATTERY, "battery_percent", "battery_level", "batt"),
+        CO2 to listOf(CO2, "co2_ppm", "co_2", "carbon_dioxide"),
+    )
 
-    /**
-     * 服务端指标 key 到展示用 canonical key 的别名映射（仅用于文案，不改存储语义）。
-     * 服务端使用 `temperature_celsius` / `relative_humidity` / `pressure_hpa` 等带单位 key；
-     * 返回 null 表示未知 key，展示层需保留原始 key 便于排查。
-     */
-    fun displayAlias(raw: String): String? {
-        val key = raw.trim().lowercase().replace('-', '_').replace(' ', '_')
-        return when (key) {
-            TEMPERATURE, "temperature_celsius", "temp" -> TEMPERATURE
-            HUMIDITY, "relative_humidity", "hum" -> HUMIDITY
-            BATTERY, "battery_percent", "battery_level", "batt" -> BATTERY
-            HEART_RATE, "heartrate", "hr" -> HEART_RATE
-            CO2, "co2_ppm", "co_2" -> CO2
-            PRESSURE, "pressure_hpa", "press" -> PRESSURE
-            else -> null
+    private val canonicalByKey: Map<String, String> = buildMap {
+        aliasesByCanonical.forEach { (canonical, names) ->
+            names.forEach { put(normalizeKey(it), canonical) }
         }
     }
 
-    fun unit(metric: String): String = when (metric) {
+    /** 命中别名返回 canonical id；未知返回 null（调用方应原样保留）。 */
+    fun canonicalOrNull(raw: String): String? = canonicalByKey[normalizeKey(raw)]
+
+    /**
+     * 落库/上传前的统一入口：命中别名归一为 canonical，未知指标原样保留。
+     * 不再返回 [OTHER]，避免把未知指标折叠掉。
+     */
+    fun normalize(raw: String): String = canonicalOrNull(raw) ?: raw.trim()
+
+    /** 读取旧数据时用于 SQL 过滤：canonical 及其全部历史别名。 */
+    fun variants(metric: String): List<String> {
+        val canonical = canonicalOrNull(metric) ?: return listOf(metric.trim())
+        return aliasesByCanonical[canonical].orEmpty().ifEmpty { listOf(canonical) }
+    }
+
+    /** 兼容旧调用名：返回 canonical 或 null。 */
+    fun displayAlias(raw: String): String? = canonicalOrNull(raw)
+
+    fun unit(metric: String): String = when (canonicalOrNull(metric)) {
         TEMPERATURE -> "°C"
-        HUMIDITY -> "%"
-        BATTERY -> "%"
+        HUMIDITY, BATTERY, BODY_FAT -> "%"
         HEART_RATE -> "bpm"
         CO2 -> "ppm"
         PRESSURE -> "hPa"
+        CADENCE -> "rpm"
+        WHEEL_SPEED -> "km/h"
+        WEIGHT -> "kg"
+        BMI -> "kg/m2"
         else -> ""
+    }
+
+    /** 与后端 normalizeKey 完全一致：trim、小写、分隔符折叠、首尾下划线忽略。 */
+    private fun normalizeKey(raw: String): String {
+        val lower = raw.trim().lowercase()
+        if (lower.isEmpty()) return ""
+        val builder = StringBuilder(lower.length)
+        var previousSeparator = false
+        lower.forEach { ch ->
+            when (ch) {
+                '-', ' ', '_' -> {
+                    if (!previousSeparator) {
+                        builder.append('_')
+                        previousSeparator = true
+                    }
+                }
+
+                else -> {
+                    builder.append(ch)
+                    previousSeparator = false
+                }
+            }
+        }
+        return builder.toString().trim('_')
     }
 }
 
@@ -217,13 +281,15 @@ object GattReadingParser {
             if (rawMetric.isEmpty()) return null
             val amount = line.substring(separator + 1).trim().toDoubleOrNull() ?: return null
             if (!amount.isFinite()) return null
-            val metric = ReadingMetrics.normalize(rawMetric)
+            val canonical = ReadingMetrics.canonicalOrNull(rawMetric)
+            val metric = canonical ?: rawMetric
             return ReadingSample(
                 metric = metric,
                 value = amount,
                 unit = ReadingMetrics.unit(metric),
                 recordedAt = recordedAt,
-                rawSnapshot = if (metric == ReadingMetrics.OTHER) {
+                // 未知指标原样保留，但仍记一份原始快照便于排查。
+                rawSnapshot = if (canonical == null) {
                     line.take(MAX_SNAPSHOT_CHARS)
                 } else {
                     null

@@ -689,6 +689,8 @@ class HouseholdRepository(
         val localDevices = deviceDao.getAllDevices()
         val localByKey = localDevices.associateBy { keyOf(it.platform, it.externalId) }
         val seenSharedMacs = mutableSetOf<String>()
+        // 仍属于当前家庭的本地设备：其余同 householdId 的旧行必须清掉归属。
+        val keptMacs = mutableSetOf<String>()
 
         remote.listDevices().forEach { ref ->
             if (ref.householdRemoteId != null && ref.householdRemoteId != row.remoteId) return@forEach
@@ -705,6 +707,7 @@ class HouseholdRepository(
                     remoteMac(ref.platform, ref.externalId)
                 }
                 if (sharedWithMe) seenSharedMacs += mac
+                keptMacs += mac
                 val timestamp = ref.updatedAt.takeIf { it > 0 } ?: clock()
                 deviceDao.insertOrUpdate(
                     DeviceEntity(
@@ -733,6 +736,7 @@ class HouseholdRepository(
                     deviceDao.applyOwnership(existing.mac, ref.ownerUserId, sharedWithMe)
                 }
                 if (sharedWithMe) seenSharedMacs += existing.mac
+                keptMacs += existing.mac
                 deviceDao.applyServerMeta(existing.mac, row.id, ref.roomRemoteId, roomLocalId)
                 // 只读心跳：单独写列，不置脏、不推进 updatedAt；字段缺失时保留本地值。
                 if (ref.hasLastSeenAt) {
@@ -745,6 +749,14 @@ class HouseholdRepository(
             .filter { it.mac !in seenSharedMacs }
             .map { it.mac }
         if (staleShared.isNotEmpty()) deviceDao.deleteByMacs(staleShared)
+
+        // 别的客户端把本人设备移到了其他家庭：服务端不会再返回它，
+        // 但本地仍挂在旧 householdId 上，会出现「家庭 0 台、列表却有 1 台」。
+        if (keptMacs.isEmpty()) {
+            deviceDao.clearStaleHouseholdAssignments(row.id)
+        } else {
+            deviceDao.clearStaleHouseholdAssignmentsExcept(row.id, keptMacs.toList())
+        }
     }
 
     /**

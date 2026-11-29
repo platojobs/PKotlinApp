@@ -12,7 +12,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.button.MaterialButton
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.doOnLayout
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
@@ -38,7 +37,6 @@ import com.platojobs.pkotlinapp.domain.model.localRssi
 import com.platojobs.pkotlinapp.domain.reading.CloudReadingState
 import com.platojobs.pkotlinapp.ui.MainActivity
 import com.platojobs.pkotlinapp.ui.common.BlePermissions
-import com.platojobs.pkotlinapp.ui.common.PermissionRationale
 import com.platojobs.pkotlinapp.ui.common.ThreeStateHost
 import com.platojobs.pkotlinapp.ui.common.TimeFormat
 import com.platojobs.pkotlinapp.ui.common.applyBottomInsetPadding
@@ -62,19 +60,6 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
     private lateinit var threeState: ThreeStateHost
     private var lastState: HomeUiState = HomeUiState()
     private var sceneProgress: SceneProgress? = null
-    private var pendingDevice: Device? = null
-
-    private val connectPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        val device = pendingDevice
-        pendingDevice = null
-        if (device != null && result.values.all { it }) {
-            connectAndOpen(device)
-        } else {
-            toast(getString(R.string.status_permission_missing))
-        }
-    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -225,6 +210,18 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                     hint = getString(R.string.room_empty_hint),
                     action = getString(R.string.room_create),
                     onAction = ::createRoomFlow,
+                    // 空家庭会把含家庭切换的头部一起隐藏；这里补一条「切换家庭」出路，
+                    // 避免接管后落在空的个人家庭、看不到其他家庭的设备。
+                    secondaryAction = if (state.households.size > 1) {
+                        getString(R.string.home_switch_household)
+                    } else {
+                        null
+                    },
+                    onSecondaryAction = if (state.households.size > 1) {
+                        { showHouseholdPicker(state) }
+                    } else {
+                        null
+                    },
                 )
 
             // 状态筛选后没有匹配设备时不替换整页空态，保留聚合与筛选提示。
@@ -280,6 +277,18 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                 },
             )
         }
+    }
+
+    /** 空家庭里的「切换家庭」入口：与顶部家庭 Chip 走同一条切换逻辑。 */
+    private fun showHouseholdPicker(state: HomeUiState) {
+        val names = state.households.map { it.name }.toTypedArray()
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.home_switch_household)
+            .setItems(names) { _, which ->
+                state.households.getOrNull(which)?.let { viewModel.switchHousehold(it.remoteId) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** 房间增删改排序是 owner 专属（后端 requireHouseholdOwner）；成员点击只给出说明。 */
@@ -767,22 +776,11 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             toast(getString(R.string.status_bluetooth_off))
             return
         }
-        if (!BlePermissions.hasConnect(requireContext())) {
-            PermissionRationale.show(
-                this,
-                R.string.onboarding_rationale_scan_title,
-                R.string.onboarding_rationale_connect_body,
-            ) {
-                pendingDevice = device
-                connectPermissionLauncher.launch(BlePermissions.runtimePermissions())
-            }
-            return
+        // 没有连接权限也要能进详情：设备信息、云端读数、别名与房间都不依赖蓝牙。
+        // 详情页会展示权限说明与「去授权」入口，避免「点设备 → 取消 → 什么也没有」的死路。
+        if (BlePermissions.hasConnect(requireContext())) {
+            viewModel.connect(device.mac)
         }
-        connectAndOpen(device)
-    }
-
-    private fun connectAndOpen(device: Device) {
-        viewModel.connect(device.mac)
         startActivity(
             DeviceDetailActivity.createIntent(
                 requireContext(),

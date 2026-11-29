@@ -28,6 +28,11 @@ class EmptyStateView(
     private val titleView = TextView(context)
     private val hintView = TextView(context)
     private val actionButton = MaterialButton(context)
+    private val secondaryButton = MaterialButton(
+        context,
+        null,
+        android.R.attr.borderlessButtonStyle,
+    )
 
     init {
         orientation = VERTICAL
@@ -63,10 +68,16 @@ class EmptyStateView(
                 .apply { topMargin = 8.dp }
         }
 
+        secondaryButton.apply {
+            visibility = GONE
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        }
+
         addView(iconView)
         addView(titleView)
         addView(hintView)
         addView(actionButton)
+        addView(secondaryButton)
         setPadding(16.dp, 24.dp, 16.dp, 24.dp)
 
         setTitle(title)
@@ -96,6 +107,18 @@ class EmptyStateView(
         actionButton.text = text
         actionButton.visibility = VISIBLE
         actionButton.setOnClickListener { onClick?.invoke() }
+    }
+
+    /** 次要行动：给空态留出「另一条出路」（例如切换家庭），不抢主行动的视觉权重。 */
+    fun setSecondaryAction(text: CharSequence?, onClick: (() -> Unit)? = null) {
+        if (text.isNullOrEmpty()) {
+            secondaryButton.visibility = GONE
+            secondaryButton.setOnClickListener(null)
+            return
+        }
+        secondaryButton.text = text
+        secondaryButton.visibility = VISIBLE
+        secondaryButton.setOnClickListener { onClick?.invoke() }
     }
 
     private val Int.dp: Int

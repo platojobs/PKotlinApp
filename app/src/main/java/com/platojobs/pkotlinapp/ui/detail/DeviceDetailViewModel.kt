@@ -8,7 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.platojobs.pkotlinapp.PKotlinApplication
 import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionManager
-import com.platojobs.pkotlinapp.data.ble.GattCharacteristicValue
+import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicValue
 import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
 import com.platojobs.pkotlinapp.data.ble.RssiReadState

@@ -36,7 +36,10 @@ import com.google.android.material.snackbar.Snackbar
 import com.platojobs.pkotlinapp.PKotlinApplication
 import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
-import com.platojobs.pkotlinapp.data.ble.GattCharacteristicValue
+import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicValue
+import com.platojobs.pkotlinapp.domain.ble.GattLiveSession
+import com.platojobs.pkotlinapp.domain.ble.GattReadDisplay
+import com.platojobs.pkotlinapp.domain.ble.GattServicesState
 import com.platojobs.pkotlinapp.data.ble.RssiReadState
 import com.platojobs.pkotlinapp.data.collection.CollectionLauncher
 import com.platojobs.pkotlinapp.data.collection.CollectionStatus
@@ -958,18 +961,18 @@ class DeviceDetailActivity : AppCompatActivity() {
     ) {
         binding.gattServicesList.removeAllViews()
         val connected = connection is BleConnectionState.Connected
-        when {
-            !connected -> {
+        when (GattLiveSession.servicesState(connected, services)) {
+            GattServicesState.DISCONNECTED -> {
                 binding.gattServicesHint.visibility = View.VISIBLE
                 binding.gattServicesHint.text = getString(R.string.detail_gatt_services_hint)
             }
 
-            services.isEmpty() -> {
+            GattServicesState.EMPTY -> {
                 binding.gattServicesHint.visibility = View.VISIBLE
                 binding.gattServicesHint.text = getString(R.string.detail_gatt_services_empty)
             }
 
-            else -> {
+            GattServicesState.READY -> {
                 binding.gattServicesHint.visibility = View.GONE
                 services.forEach { service ->
                     binding.gattServicesList.addView(serviceView(service, reads))
@@ -1050,27 +1053,32 @@ class DeviceDetailActivity : AppCompatActivity() {
             container.addView(row)
 
             val value = reads[GattTopology.normalize(characteristic.uuid)]
-            if (value != null) {
-                container.addView(
-                    TextView(this).apply {
-                        text = if (value.success) {
-                            getString(
-                                R.string.detail_gatt_value,
-                                value.hex.ifBlank { "—" },
-                                value.size,
-                                TimeFormat.relative(this@DeviceDetailActivity, value.updatedAt),
-                            )
-                        } else {
-                            getString(R.string.detail_gatt_read_failed, value.status)
-                        }
-                        setTextAppearance(R.style.TextAppearance_App_Caption)
-                        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-                        isSingleLine = false
-                    },
-                )
+            val display = GattLiveSession.readDisplay(value)
+            if (display != null) {
+                container.addView(readValueView(display))
             }
         }
         return container
+    }
+
+    /** 失败只显示状态码，不显示任何字节。 */
+    private fun readValueView(display: GattReadDisplay): TextView = TextView(this).apply {
+        text = when (display) {
+            is GattReadDisplay.Value -> getString(
+                R.string.detail_gatt_value,
+                display.hex.ifBlank { "—" },
+                display.size,
+                TimeFormat.relative(this@DeviceDetailActivity, display.updatedAt),
+            )
+
+            is GattReadDisplay.Failed -> getString(
+                R.string.detail_gatt_read_failed,
+                display.status,
+            )
+        }
+        setTextAppearance(R.style.TextAppearance_App_Caption)
+        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+        isSingleLine = false
     }
 
     private fun displayUuid(uuid: String): String =

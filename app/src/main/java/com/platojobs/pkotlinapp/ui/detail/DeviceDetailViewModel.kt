@@ -8,6 +8,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.platojobs.pkotlinapp.PKotlinApplication
 import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionManager
+import com.platojobs.pkotlinapp.data.ble.GattCharacteristicValue
+import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
 import com.platojobs.pkotlinapp.data.ble.RssiReadState
 import com.platojobs.pkotlinapp.data.collection.CollectionSession
@@ -240,6 +242,13 @@ class DeviceDetailViewModel(
 
     /** 最近一次 RSSI 读取结果；STALE 时展示的仍是上次成功值与时间。 */
     val rssiReadState: StateFlow<RssiReadState> = bleConnectionManager.rssiReadState
+
+    /** 连接后由系统服务发现得到的实况 GATT 拓扑；断开即清空。 */
+    val gattServices: StateFlow<List<GattServiceInfo>> = bleConnectionManager.services
+
+    /** 各特征最近一次读取的原始字节；键为归一化 UUID。 */
+    val characteristicReads: StateFlow<Map<String, GattCharacteristicValue>> =
+        bleConnectionManager.characteristicReads
 
     /** 后台采集开关（持久化）；采集状态来自全局会话。 */
     private val _backgroundCollection = MutableStateFlow(settings.backgroundCollectionEnabled)
@@ -498,6 +507,9 @@ class DeviceDetailViewModel(
     }
 
     fun retryAfterRepair(): Boolean = bleConnectionManager.retryAfterRepair(mac)
+
+    /** 读取一个可读特征；未连接或该特征不可读时返回 false。 */
+    fun readCharacteristic(uuid: String): Boolean = bleConnectionManager.readCharacteristic(uuid)
 
     fun loadInfo() {
         if (_info.value is InfoState.Loading) return

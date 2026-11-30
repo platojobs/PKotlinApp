@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -28,18 +29,23 @@ import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.platojobs.pkotlinapp.PKotlinApplication
 import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
+import com.platojobs.pkotlinapp.data.ble.GattCharacteristicValue
 import com.platojobs.pkotlinapp.data.ble.RssiReadState
 import com.platojobs.pkotlinapp.data.collection.CollectionLauncher
 import com.platojobs.pkotlinapp.data.collection.CollectionStatus
 import com.platojobs.pkotlinapp.databinding.ActivityDeviceDetailBinding
 import com.platojobs.pkotlinapp.databinding.DialogDeviceEditBinding
 import com.platojobs.pkotlinapp.databinding.ItemReadingBinding
+import com.platojobs.pkotlinapp.domain.ble.GattProperty
+import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
+import com.platojobs.pkotlinapp.domain.ble.GattTopology
 import com.platojobs.pkotlinapp.domain.model.displayDeviceTypeName
 import com.platojobs.pkotlinapp.domain.model.displayName
 import com.platojobs.pkotlinapp.domain.model.deviceLinkStatus
@@ -210,6 +216,17 @@ class DeviceDetailActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.connectionState.collect { state -> renderConnection(state) }
+                }
+                launch {
+                    combine(
+                        viewModel.connectionState,
+                        viewModel.gattServices,
+                        viewModel.characteristicReads,
+                    ) { connection, services, reads ->
+                        Triple(connection, services, reads)
+                    }.collect { (connection, services, reads) ->
+                        renderGattServices(connection, services, reads)
+                    }
                 }
                 launch {
                     viewModel.rssi.collect { rssiValue -> renderRssi(rssiValue) }
@@ -929,6 +946,147 @@ class DeviceDetailActivity : AppCompatActivity() {
             }
         }
     }
+
+    /**
+     * 实况 GATT 服务：只展示系统服务发现返回的拓扑，未连接时不展示任何静态元数据。
+     * 可读特征提供「读取」，结果以原始十六进制呈现，不做二次语义解读。
+     */
+    private fun renderGattServices(
+        connection: BleConnectionState,
+        services: List<GattServiceInfo>,
+        reads: Map<String, GattCharacteristicValue>,
+    ) {
+        binding.gattServicesList.removeAllViews()
+        val connected = connection is BleConnectionState.Connected
+        when {
+            !connected -> {
+                binding.gattServicesHint.visibility = View.VISIBLE
+                binding.gattServicesHint.text = getString(R.string.detail_gatt_services_hint)
+            }
+
+            services.isEmpty() -> {
+                binding.gattServicesHint.visibility = View.VISIBLE
+                binding.gattServicesHint.text = getString(R.string.detail_gatt_services_empty)
+            }
+
+            else -> {
+                binding.gattServicesHint.visibility = View.GONE
+                services.forEach { service ->
+                    binding.gattServicesList.addView(serviceView(service, reads))
+                }
+            }
+        }
+    }
+
+    private fun serviceView(
+        service: GattServiceInfo,
+        reads: Map<String, GattCharacteristicValue>,
+    ): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        container.addView(
+            TextView(this).apply {
+                text = buildString {
+                    append(service.name.ifBlank { getString(R.string.detail_gatt_service_unknown) })
+                    append('\n')
+                    append(displayUuid(service.uuid))
+                }
+                setTextAppearance(R.style.TextAppearance_App_Body)
+                isSingleLine = false
+            },
+        )
+        service.characteristics.forEach { characteristic ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, 0)
+            }
+            row.addView(
+                TextView(this).apply {
+                    text = getString(
+                        R.string.detail_gatt_character_meta,
+                        characteristic.name.ifBlank {
+                            getString(R.string.detail_gatt_character_unknown)
+                        },
+                        displayUuid(characteristic.uuid),
+                        characteristic.properties
+                            .map { propertyLabel(it) }
+                            .joinToString("/")
+                            .ifEmpty { "—" },
+                    )
+                    setTextAppearance(R.style.TextAppearance_App_Caption)
+                    isSingleLine = false
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    )
+                },
+            )
+            if (characteristic.readable) {
+                row.addView(
+                    MaterialButton(
+                        this,
+                        null,
+                        com.google.android.material.R.attr.materialButtonOutlinedStyle,
+                    ).apply {
+                        text = getString(R.string.detail_gatt_read)
+                        minHeight = resources.getDimensionPixelSize(R.dimen.touch_min)
+                        minWidth = 0
+                        setOnClickListener {
+                            if (!viewModel.readCharacteristic(characteristic.uuid)) {
+                                Toast.makeText(
+                                    this@DeviceDetailActivity,
+                                    R.string.detail_gatt_read_unavailable,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                )
+            }
+            container.addView(row)
+
+            val value = reads[GattTopology.normalize(characteristic.uuid)]
+            if (value != null) {
+                container.addView(
+                    TextView(this).apply {
+                        text = if (value.success) {
+                            getString(
+                                R.string.detail_gatt_value,
+                                value.hex.ifBlank { "—" },
+                                value.size,
+                                TimeFormat.relative(this@DeviceDetailActivity, value.updatedAt),
+                            )
+                        } else {
+                            getString(R.string.detail_gatt_read_failed, value.status)
+                        }
+                        setTextAppearance(R.style.TextAppearance_App_Caption)
+                        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                        isSingleLine = false
+                    },
+                )
+            }
+        }
+        return container
+    }
+
+    private fun displayUuid(uuid: String): String =
+        GattTopology.shortUuid(uuid)?.let { "$it · $uuid" } ?: uuid
+
+    private fun propertyLabel(property: GattProperty): String = getString(
+        when (property) {
+            GattProperty.BROADCAST -> R.string.detail_gatt_prop_broadcast
+            GattProperty.READ -> R.string.detail_gatt_prop_read
+            GattProperty.WRITE -> R.string.detail_gatt_prop_write
+            GattProperty.WRITE_NO_RESPONSE -> R.string.detail_gatt_prop_write_no_response
+            GattProperty.NOTIFY -> R.string.detail_gatt_prop_notify
+            GattProperty.INDICATE -> R.string.detail_gatt_prop_indicate
+            GattProperty.SIGNED_WRITE -> R.string.detail_gatt_prop_signed_write
+        },
+    )
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).roundToInt()

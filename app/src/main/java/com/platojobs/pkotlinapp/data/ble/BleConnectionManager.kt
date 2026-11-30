@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
+import com.platojobs.pkotlinapp.domain.ble.GattTopology
 import com.platojobs.pkotlinapp.domain.reading.GattReadingParser
 import com.platojobs.pkotlinapp.domain.reading.ReadingSample
 import com.platojobs.pkotlinapp.domain.reading.ReadingUuids
@@ -46,6 +48,15 @@ class BleConnectionManager(
     /** 最近一次读取的结果；[RssiReadState.STALE] 表示当前展示的是上次成功值。 */
     private val _rssiReadState = MutableStateFlow(RssiReadState.IDLE)
     val rssiReadState: StateFlow<RssiReadState> = _rssiReadState.asStateFlow()
+
+    /** 服务发现得到的实况 GATT 拓扑；断开或切换设备后清空。 */
+    private val _services = MutableStateFlow<List<GattServiceInfo>>(emptyList())
+    val services: StateFlow<List<GattServiceInfo>> = _services.asStateFlow()
+
+    /** 按归一化 characteristic UUID 记录最近一次读取的原始字节与状态。 */
+    private val _characteristicReads = MutableStateFlow<Map<String, GattCharacteristicValue>>(emptyMap())
+    val characteristicReads: StateFlow<Map<String, GattCharacteristicValue>> =
+        _characteristicReads.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -96,6 +107,7 @@ class BleConnectionManager(
                     }
                     resetReadingQueues()
                     clearRssi()
+                    clearGattTopology()
                     _state.value = if (blockedMacs.contains(mac)) {
                         BleConnectionState.KeyMissing(mac)
                     } else {
@@ -120,6 +132,14 @@ class BleConnectionManager(
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
+                _services.value = gatt.services.map { service ->
+                    GattTopology.service(
+                        serviceUuid = service.uuid.toString(),
+                        characteristics = service.characteristics.map { characteristic ->
+                            characteristic.uuid.toString() to characteristic.properties
+                        },
+                    )
+                }
                 subscribeToReadings(gatt)
             }
         }
@@ -167,6 +187,7 @@ class BleConnectionManager(
             value: ByteArray,
             status: Int,
         ) {
+            recordCharacteristicRead(characteristic.uuid.toString(), value, status)
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 dispatchReading(gatt.device.address, characteristic.uuid.toString(), value)
             }
@@ -183,6 +204,7 @@ class BleConnectionManager(
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
             val value = characteristic.value
+            recordCharacteristicRead(characteristic.uuid.toString(), value, status)
             if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
                 dispatchReading(gatt.device.address, characteristic.uuid.toString(), value)
             }
@@ -291,6 +313,40 @@ class BleConnectionManager(
         operationInFlight = false
     }
 
+    private fun clearGattTopology() {
+        _services.value = emptyList()
+        _characteristicReads.value = emptyMap()
+    }
+
+    private fun recordCharacteristicRead(uuid: String, value: ByteArray?, status: Int) {
+        val entry = GattCharacteristicValue(
+            hex = value?.let(GattTopology::hex).orEmpty(),
+            size = value?.size ?: 0,
+            status = status,
+            updatedAt = System.currentTimeMillis(),
+        )
+        _characteristicReads.value =
+            _characteristicReads.value + (GattTopology.normalize(uuid) to entry)
+    }
+
+    /**
+     * 用户点击「读取」：只允许读带 READ 属性的真实特征。
+     * 与订阅后的初始读取共用同一条串行队列，避免 GATT 栈丢弃并发操作。
+     */
+    fun readCharacteristic(characteristicUuid: String): Boolean {
+        val current = gatt ?: return false
+        val key = GattTopology.normalize(characteristicUuid)
+        val target = current.services
+            .flatMap { it.characteristics }
+            .firstOrNull {
+                GattTopology.normalize(it.uuid.toString()) == key &&
+                    it.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
+            } ?: return false
+        readQueue.addLast(target)
+        if (!operationInFlight) startNextRead()
+        return true
+    }
+
     private fun dispatchReading(deviceId: String, uuid: String, value: ByteArray) {
         val samples = runCatching {
             GattReadingParser.parse(uuid, value, System.currentTimeMillis())
@@ -316,6 +372,7 @@ class BleConnectionManager(
 
         closeCurrent()
         clearRssi()
+        clearGattTopology()
         _state.value = BleConnectionState.Connecting(mac)
 
         val device = runCatching { adapter.getRemoteDevice(mac) }.getOrNull() ?: run {
@@ -352,6 +409,7 @@ class BleConnectionManager(
         gatt = null
         resetReadingQueues()
         clearRssi()
+        clearGattTopology()
     }
 
     /** 用户在系统设置中重新配对后，允许再次连接。 */
@@ -384,6 +442,7 @@ class BleConnectionManager(
         }
         gatt = null
         resetReadingQueues()
+        clearGattTopology()
     }
 
     private companion object {
@@ -391,4 +450,17 @@ class BleConnectionManager(
         val CCCD_UUID: java.util.UUID =
             java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
+}
+
+/**
+ * 一次 GATT 特征读取的原始结果；[status] 为系统 `BluetoothGatt.GATT_*`。
+ * 读取失败时也保留记录，界面据此提示状态码而不是显示旧值冒充成功。
+ */
+data class GattCharacteristicValue(
+    val hex: String,
+    val size: Int,
+    val status: Int,
+    val updatedAt: Long,
+) {
+    val success: Boolean get() = status == BluetoothGatt.GATT_SUCCESS
 }

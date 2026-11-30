@@ -32,13 +32,16 @@ class MarketInsightsTest {
         assertEquals(listOf("需贴合皮肤测量"), heart.limitations)
 
         val environment = profiles.first { it.deviceTypeKey == "thermo-hygrometer" }
-        assertEquals(listOf("temperature_celsius"), environment.supportedMetrics.map { it.key })
-        assertEquals(listOf("relative_humidity"), environment.unsupportedMetrics.map { it.key })
+        assertEquals(
+            listOf("temperature_celsius", "relative_humidity"),
+            environment.supportedMetrics.map { it.key },
+        )
+        assertTrue(environment.unsupportedMetrics.isEmpty())
 
         val weight = profiles.first { it.deviceTypeKey == "smart-scale" }
-        assertTrue(weight.supportedMetrics.isEmpty())
-        assertEquals(listOf("weight_kg"), weight.unsupportedMetrics.map { it.key })
-        assertEquals(listOf("本应用当前版本不支持体重解析"), weight.limitations)
+        assertEquals(listOf("weight_kg"), weight.supportedMetrics.map { it.key })
+        assertTrue(weight.unsupportedMetrics.isEmpty())
+        assertEquals(listOf("需赤脚测量"), weight.limitations)
     }
 
     @Test
@@ -53,7 +56,10 @@ class MarketInsightsTest {
 
         val environment = scenarioRecommendation(MarketScenario.ENVIRONMENT, profiles)
         assertEquals(listOf("thermo-hygrometer"), environment.recommended.map { it.deviceTypeKey })
-        assertEquals(listOf("temperature_celsius"), environment.evidence.metrics.map { it.key })
+        assertEquals(
+            listOf("temperature_celsius", "relative_humidity"),
+            environment.evidence.metrics.map { it.key },
+        )
 
         val network = scenarioRecommendation(MarketScenario.MULTI_DEVICE, profiles)
         assertEquals(listOf("nus-relay"), network.recommended.map { it.deviceTypeKey })
@@ -111,7 +117,7 @@ class MarketInsightsTest {
         key = "smart-scale",
         services = listOf(CatalogService(WEIGHT_SERVICE, "Weight Scale")),
         metrics = listOf(CatalogMetric("weight_kg", "kg", WEIGHT_CHARACTERISTIC)),
-        limitations = listOf("本应用当前版本不支持体重解析"),
+        limitations = listOf("需赤脚测量"),
     )
 
     private companion object {

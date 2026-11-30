@@ -53,10 +53,10 @@ class DeviceCatalogStoreTest {
             listOf("temperature_celsius", "relative_humidity"),
             environment.metrics.map { it.key },
         )
-        // 温度特征本机实现、湿度没有实现：不能假装都能读。
+        // 温度与湿度都由本机解析器实现，目录声明的指标全部可读。
         assertTrue(environment.metrics.first { it.key == "temperature_celsius" }.supportedByApp)
-        assertFalse(environment.metrics.first { it.key == "relative_humidity" }.supportedByApp)
-        assertEquals(listOf("relative_humidity"), environment.unsupportedMetrics.map { it.key })
+        assertTrue(environment.metrics.first { it.key == "relative_humidity" }.supportedByApp)
+        assertTrue(environment.unsupportedMetrics.isEmpty())
         assertEquals(listOf("需保持干燥"), environment.limitations)
     }
 

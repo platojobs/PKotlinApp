@@ -122,14 +122,33 @@ object ReadingMetrics {
     }
 }
 
-/** 支持的 notify 特征 UUID（小写）。 */
+/** 支持读数的特征 UUID（小写），同时驱动订阅与目录「本机是否支持」判定。 */
 object ReadingUuids {
     const val HEART_RATE = "00002a37-0000-1000-8000-00805f9b34fb"
     const val BATTERY = "00002a19-0000-1000-8000-00805f9b34fb"
     const val TEMPERATURE = "00002a6e-0000-1000-8000-00805f9b34fb"
     const val NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 
-    val supported = setOf(HEART_RATE, BATTERY, TEMPERATURE, NUS_TX)
+    /** 环境类标准特征（Bluetooth SIG）。 */
+    const val HUMIDITY = "00002a6f-0000-1000-8000-00805f9b34fb"
+    const val PRESSURE = "00002a6d-0000-1000-8000-00805f9b34fb"
+
+    /** 体重秤服务（0x181D）下的标准特征。 */
+    const val WEIGHT = "00002a9d-0000-1000-8000-00805f9b34fb"
+    const val BODY_FAT = "00002a9b-0000-1000-8000-00805f9b34fb"
+    const val BMI = "00002a9c-0000-1000-8000-00805f9b34fb"
+
+    val supported = setOf(
+        HEART_RATE,
+        BATTERY,
+        TEMPERATURE,
+        NUS_TX,
+        HUMIDITY,
+        PRESSURE,
+        WEIGHT,
+        BODY_FAT,
+        BMI,
+    )
 
     fun normalize(uuid: String): String = uuid.trim().lowercase()
 }
@@ -188,6 +207,11 @@ object GattReadingParser {
             ReadingUuids.HEART_RATE -> listOfNotNull(parseHeartRate(value, recordedAt))
             ReadingUuids.BATTERY -> listOfNotNull(parseBattery(value, recordedAt))
             ReadingUuids.TEMPERATURE -> listOfNotNull(parseTemperature(value, recordedAt))
+            ReadingUuids.HUMIDITY -> listOfNotNull(parseHumidity(value, recordedAt))
+            ReadingUuids.PRESSURE -> listOfNotNull(parsePressure(value, recordedAt))
+            ReadingUuids.WEIGHT -> listOfNotNull(parseWeight(value, recordedAt))
+            ReadingUuids.BODY_FAT -> listOfNotNull(parseBodyFat(value, recordedAt))
+            ReadingUuids.BMI -> listOfNotNull(parseBmi(value, recordedAt))
             ReadingUuids.NUS_TX -> parseNus(value, recordedAt)
             else -> emptyList()
         }
@@ -258,6 +282,66 @@ object GattReadingParser {
     }
 
     /**
+     * 相对湿度 0x2A6F：uint16 小端，分辨率 0.01%，范围 0..100%。
+     * 0% 是合法读数；截断或超出范围返回 null。
+     */
+    fun parseHumidity(value: ByteArray, recordedAt: Long): ReadingSample? {
+        if (value.size < 2) return null
+        val percent = littleEndianUInt16(value) / 100.0
+        if (!percent.isFinite() || percent !in 0.0..100.0) return null
+        return readingSample(ReadingMetrics.HUMIDITY, percent, recordedAt)
+    }
+
+    /** 气压 0x2A6D：uint32 小端，分辨率 0.1 Pa，统一换算为 hPa 入库。 */
+    fun parsePressure(value: ByteArray, recordedAt: Long): ReadingSample? {
+        if (value.size < 4) return null
+        val hpa = littleEndianUInt32(value) / 1000.0
+        if (!hpa.isFinite() || hpa <= 0.0 || hpa > MAX_PRESSURE_HPA) return null
+        return readingSample(ReadingMetrics.PRESSURE, hpa, recordedAt)
+    }
+
+    /**
+     * 体重 0x2A9D：flags 首字节 bit0=1 表示英制（0.01 lb），否则公制（0.005 kg）。
+     * 只取体重字段，后续 BMI/身高/用户 ID 忽略；英制统一换算为 kg。
+     */
+    fun parseWeight(value: ByteArray, recordedAt: Long): ReadingSample? {
+        if (value.size < 3) return null
+        val flags = value[0].toInt() and 0xFF
+        val raw = littleEndianUInt16(value, offset = 1)
+        val kg = if (flags and 0x01 == 0) {
+            raw * 0.005
+        } else {
+            raw * 0.01 * POUND_TO_KG
+        }
+        if (!kg.isFinite() || kg <= 0.0 || kg > MAX_WEIGHT_KG) return null
+        return readingSample(ReadingMetrics.WEIGHT, kg, recordedAt)
+    }
+
+    /** 体脂率 0x2A9B：uint16 小端，分辨率 0.1%，范围 0..100%。 */
+    fun parseBodyFat(value: ByteArray, recordedAt: Long): ReadingSample? {
+        if (value.size < 2) return null
+        val percent = littleEndianUInt16(value) / 10.0
+        if (!percent.isFinite() || percent !in 0.0..100.0) return null
+        return readingSample(ReadingMetrics.BODY_FAT, percent, recordedAt)
+    }
+
+    /** BMI 0x2A9C：uint16 小端，分辨率 0.1；0 与超范围视为无效。 */
+    fun parseBmi(value: ByteArray, recordedAt: Long): ReadingSample? {
+        if (value.size < 2) return null
+        val bmi = littleEndianUInt16(value) / 10.0
+        if (!bmi.isFinite() || bmi <= 0.0 || bmi > MAX_BMI) return null
+        return readingSample(ReadingMetrics.BMI, bmi, recordedAt)
+    }
+
+    private fun readingSample(metric: String, value: Double, recordedAt: Long): ReadingSample =
+        ReadingSample(
+            metric = metric,
+            value = value,
+            unit = ReadingMetrics.unit(metric),
+            recordedAt = recordedAt,
+        )
+
+    /**
      * Nordic UART TX：按 `\n` 分行逐行解析，一行一条读数；单行失败只丢该行。
      * 支持 `metric=value`（未知 metric 记 other 并保留原文）与纯数字（other，单位空）。
      * 整包超过 256 字节直接丢弃；单行超过 64 字符只丢该行。
@@ -314,8 +398,14 @@ object GattReadingParser {
             (byte.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0')
         }.take(maxChars)
 
-    private fun littleEndianUInt16(value: ByteArray): Int =
-        (value[0].toInt() and 0xFF) or ((value[1].toInt() and 0xFF) shl 8)
+    private fun littleEndianUInt16(value: ByteArray, offset: Int = 0): Int =
+        (value[offset].toInt() and 0xFF) or ((value[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun littleEndianUInt32(value: ByteArray): Long =
+        (value[0].toLong() and 0xFF) or
+            ((value[1].toLong() and 0xFF) shl 8) or
+            ((value[2].toLong() and 0xFF) shl 16) or
+            ((value[3].toLong() and 0xFF) shl 24)
 
     private fun signed16(value: ByteArray): Int {
         val raw = littleEndianUInt16(value)
@@ -333,6 +423,10 @@ object GattReadingParser {
 
     private const val MIN_TEMPERATURE = -50.0
     private const val MAX_TEMPERATURE = 150.0
+    private const val MAX_PRESSURE_HPA = 2000.0
+    private const val MAX_WEIGHT_KG = 500.0
+    private const val MAX_BMI = 100.0
+    private const val POUND_TO_KG = 0.45359237
     private const val MAX_NUS_BYTES = 256
     private const val MAX_NUS_LINE_CHARS = 64
     private const val MAX_SNAPSHOT_CHARS = 64

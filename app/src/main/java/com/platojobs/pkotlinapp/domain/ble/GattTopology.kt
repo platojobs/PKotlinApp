@@ -17,6 +17,12 @@ data class GattCharacteristicInfo(
     val properties: Set<GattProperty>,
 ) {
     val readable: Boolean get() = GattProperty.READ in properties
+
+    /** 两种写属性都算可写；是否等响应由 [writableWithResponse] 决定。 */
+    val writable: Boolean
+        get() = GattProperty.WRITE in properties || GattProperty.WRITE_NO_RESPONSE in properties
+
+    val writableWithResponse: Boolean get() = GattProperty.WRITE in properties
 }
 
 data class GattServiceInfo(
@@ -139,4 +145,28 @@ object GattTopology {
 
     /** 原始字节的十六进制展示；空数组返回空串，不伪造占位值。 */
     fun hex(value: ByteArray): String = value.joinToString(" ") { "%02X".format(it) }
+
+    /** 单次 GATT 写入上限；超过 MTU 协商范围的值直接拒绝，不做截断。 */
+    const val MAX_WRITE_BYTES = 512
+
+    /**
+     * 解析用户输入的十六进制写入内容：
+     * - 允许空格/逗号分隔与 `0x` 前缀，如 `0A FF`、`0aff`、`0x0A,0x0F`；
+     * - 空串、奇数长度、非法字符、超过 [MAX_WRITE_BYTES] 一律返回 null。
+     */
+    fun parseHex(input: String): ByteArray? {
+        val tokens = input.trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+        val bytes = ArrayList<Byte>()
+        tokens.forEach { token ->
+            val digits = token.removePrefix("0x").removePrefix("0X")
+            if (digits.isEmpty() || digits.length % 2 != 0) return null
+            digits.chunked(2).forEach { pair ->
+                val value = pair.toIntOrNull(16) ?: return null
+                bytes += value.toByte()
+                if (bytes.size > MAX_WRITE_BYTES) return null
+            }
+        }
+        return bytes.toByteArray()
+    }
 }

@@ -18,6 +18,7 @@ import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicValue
 import com.platojobs.pkotlinapp.domain.ble.GattLiveSession
 import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
 import com.platojobs.pkotlinapp.domain.ble.GattTopology
+import com.platojobs.pkotlinapp.domain.ble.GattWriteResult
 import com.platojobs.pkotlinapp.domain.reading.GattReadingParser
 import com.platojobs.pkotlinapp.domain.reading.ReadingSample
 import com.platojobs.pkotlinapp.domain.reading.ReadingUuids
@@ -64,6 +65,11 @@ class BleConnectionManager(
     val characteristicReads: StateFlow<Map<String, GattCharacteristicValue>> =
         _characteristicReads.asStateFlow()
 
+    /** 按归一化 characteristic UUID 记录最近一次写入的结果。 */
+    private val _characteristicWrites = MutableStateFlow<Map<String, GattWriteResult>>(emptyMap())
+    val characteristicWrites: StateFlow<Map<String, GattWriteResult>> =
+        _characteristicWrites.asStateFlow()
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** GATT 同一时刻只接受一个 RSSI 请求；系统不回调时按 [RssiReadGuard.DEFAULT_TIMEOUT_MS] 复位。 */
@@ -89,12 +95,20 @@ class BleConnectionManager(
 
     /** GATT 同一时刻只允许一个操作：CCCD 写入与初始读取串行执行，避免连续写被丢弃。 */
     private val descriptorQueue = ArrayDeque<DescriptorWrite>()
+    private val writeQueue = ArrayDeque<GattWriteRequest>()
     private val readQueue = ArrayDeque<BluetoothGattCharacteristic>()
     private var operationInFlight = false
+    private var inFlightWrite: GattWriteRequest? = null
 
     private data class DescriptorWrite(
         val descriptor: BluetoothGattDescriptor,
         val payload: ByteArray,
+    )
+
+    private data class GattWriteRequest(
+        val characteristic: BluetoothGattCharacteristic,
+        val payload: ByteArray,
+        val writeType: Int,
     )
 
     private val callback = object : BluetoothGattCallback() {
@@ -219,6 +233,25 @@ class BleConnectionManager(
             operationInFlight = false
             startNextRead()
         }
+
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            val request = inFlightWrite
+            inFlightWrite = null
+            // 字节数取实际下发的 payload；失败时领域层会把字节数归零。
+            liveSession.onWrite(
+                uuid = characteristic.uuid.toString(),
+                byteCount = request?.payload?.size ?: characteristic.value?.size ?: 0,
+                status = status,
+                now = System.currentTimeMillis(),
+            )
+            publishLiveSession()
+            operationInFlight = false
+            startNextRead()
+        }
     }
 
     /**
@@ -306,6 +339,18 @@ class BleConnectionManager(
             resetReadingQueues()
             return
         }
+        // 用户主动写入优先于订阅后的初始读取，但同样与其他 GATT 操作串行。
+        val write = writeQueue.removeFirstOrNull()
+        if (write != null) {
+            operationInFlight = true
+            val started = runCatching { issueWrite(current, write) }.getOrDefault(false)
+            if (!started) {
+                inFlightWrite = null
+                operationInFlight = false
+                startNextRead()
+            }
+            return
+        }
         val next = readQueue.removeFirstOrNull() ?: return
         operationInFlight = true
         val started = runCatching { current.readCharacteristic(next) }.getOrDefault(false)
@@ -315,9 +360,27 @@ class BleConnectionManager(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun issueWrite(gatt: BluetoothGatt, request: GattWriteRequest): Boolean {
+        inFlightWrite = request
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeCharacteristic(
+                request.characteristic,
+                request.payload,
+                request.writeType,
+            ) == BluetoothStatusCodes.SUCCESS
+        } else {
+            request.characteristic.writeType = request.writeType
+            request.characteristic.value = request.payload
+            gatt.writeCharacteristic(request.characteristic)
+        }
+    }
+
     private fun resetReadingQueues() {
         descriptorQueue.clear()
+        writeQueue.clear()
         readQueue.clear()
+        inFlightWrite = null
         operationInFlight = false
     }
 
@@ -334,6 +397,7 @@ class BleConnectionManager(
     private fun publishLiveSession() {
         _services.value = liveSession.snapshot.services
         _characteristicReads.value = liveSession.snapshot.reads
+        _characteristicWrites.value = liveSession.snapshot.writes
     }
 
     /**
@@ -350,6 +414,34 @@ class BleConnectionManager(
                     it.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
             } ?: return false
         readQueue.addLast(target)
+        if (!operationInFlight) startNextRead()
+        return true
+    }
+
+    /**
+     * 用户确认后的原始字节写入：只允许写带 WRITE 或 WRITE_NO_RESPONSE 的属性。
+     * 有 WRITE 时用默认写（等回调），否则用无响应写；返回值只表示是否入队成功。
+     */
+    fun writeCharacteristic(characteristicUuid: String, payload: ByteArray): Boolean {
+        if (payload.isEmpty() || payload.size > GattTopology.MAX_WRITE_BYTES) return false
+        val current = gatt ?: return false
+        val key = GattTopology.normalize(characteristicUuid)
+        val target = current.services
+            .flatMap { it.characteristics }
+            .firstOrNull {
+                GattTopology.normalize(it.uuid.toString()) == key &&
+                    (
+                        it.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 ||
+                            it.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
+                        )
+            } ?: return false
+        val writeType =
+            if (target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            }
+        writeQueue.addLast(GattWriteRequest(target, payload, writeType))
         if (!operationInFlight) startNextRead()
         return true
     }

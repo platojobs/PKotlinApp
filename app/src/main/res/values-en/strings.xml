@@ -193,6 +193,14 @@
     <string name="detail_gatt_read_unavailable">This characteristic is not readable or the device is disconnected</string>
     <string name="detail_gatt_value">Value: %1$s (%2$d bytes) · %3$s</string>
     <string name="detail_gatt_read_failed">Read failed (status %1$d)</string>
+    <string name="detail_gatt_write">Write</string>
+    <string name="detail_gatt_write_title">Write characteristic</string>
+    <string name="detail_gatt_write_message">%1$s\n%2$s\n\nWriting takes effect immediately and changes device state. Confirm the hex bytes.</string>
+    <string name="detail_gatt_write_hint">Hex bytes, e.g. 0A FF</string>
+    <string name="detail_gatt_write_invalid">Enter 1–512 bytes of hexadecimal</string>
+    <string name="detail_gatt_write_unavailable">This characteristic is not writable or the device is disconnected</string>
+    <string name="detail_gatt_write_ok">Write succeeded: %1$d bytes · %2$s</string>
+    <string name="detail_gatt_write_failed">Write failed (status %1$d)</string>
     <string name="detail_security_title">Connection security</string>
     <string name="detail_security_hint">Monitors Bluetooth key loss and encryption state changes. Auto-reconnect pauses after a key-loss warning until you pair again.</string>
     <string name="detail_encryption_idle">No security events yet</string>

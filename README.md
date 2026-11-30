@@ -693,14 +693,15 @@ Debug / Release 都可通过 `apiBaseUrl` 切换；发布前请传入正式域�
 - **接收与跳转预留**：`PushMessageHandler` 解析 data 中的 `alertId/kind/severity/mac`，设备类告警（`device_*`/`rule_*`/`metric_*`/`low_rssi`）跳设备详情，场景类（`scene_*`）跳场景页，未知 kind 带 mac 仍可进设备详情；`PushIntentRouter` 生成对应 Intent，当前无真实推送，解析与路由由单测覆盖。
 - **测试**：`PushRegistrationRepositoryTest`（注册、幂等重注册、token 轮换、网络退避、400 终态、权限拒绝、注销、注销失败仍清本地、空 token、provider 失败、未登录跳过、状态恢复）、`PushMessageHandlerTest`（解析、设备/场景路由与回落）、`PushDeviceMigrationTest`（v21→v22）；fixture 与真 Postgres e2e 均补「注册 → 同 token 幂等 → 跨用户 404 → 注销 204 幂等 → inactive 重置 active」，并覆盖缺 token/platform 的 400 `PUSH_DEVICE_INVALID`。
 
-### 6.19 实况 GATT 服务发现与特征读取（v0.32.27）
+### 6.19 实况 GATT 服务发现、读取与确认写入（v0.32.27–v0.32.28）
 
 - **来源**：连接成功后由系统 `onServicesDiscovered` 返回的 `BluetoothGatt.services` 构建实况拓扑；未连接时不展示任何静态 GATT 元数据，避免把目录说明当成设备事实。
 - **展示**：设备详情新增「设备服务（实况）」卡片，按系统顺序列出服务与特征；标准 16/128 位 UUID 解析为可读名称（Device Information / Heart Rate / Environmental Sensing / NUS 等），未知 UUID 如实显示原始值。
 - **属性**：直接映射系统属性位（读 / 写 / 写（无响应） / 通知 / 指示 / 广播 / 签名写），不做能力推断。
 - **读取**：带 READ 属性的特征提供「读取」，与订阅后的初始读取共用同一条串行 GATT 队列；结果保留原始十六进制、字节数与时间，失败显示真实 `status`，不用旧值冒充成功。
-- **生命周期**：断开、切换设备、绑定丢失时清空服务与读取结果，避免旧设备拓扑串到新设备。
-- **测试**：`GattTopologyTest` 覆盖标准 UUID 命名/短码、属性位组合、未知 UUID 与十六进制格式化；真机上的服务发现与读取仍列在 §10 自测项。
+- **写入（v0.32.28）**：带 WRITE / WRITE_NO_RESPONSE 的特征提供「写入」，弹窗确认后输入十六进制字节（支持空格、逗号与 `0x` 前缀，1–512 字节）；有 WRITE 走默认写，否则走无响应写，写入与读取共用串行队列。成功显示真实字节数，失败只显示 `status` 且字节数归零，不把用户输入当成功结果。
+- **生命周期**：断开、切换设备、绑定丢失时清空服务、读取与写入结果，避免旧设备拓扑串到新设备。
+- **测试**：`GattTopologyTest` 覆盖 UUID 命名、属性位、十六进制解析/格式化与可写判定；`GattLiveSessionTest` 覆盖未连接不展示、断开/换设备清空、读/写失败覆盖旧成功值等 10 条判定。真机上的服务发现、读取与写入仍列在 §10 自测项。
 
 ---
 
@@ -808,6 +809,7 @@ GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519_github_platojobs_platojobsdemacbook-ai
 - [ ] 绑定丢失后禁止自动重连、重新配对后手动重试的完整流程。
 - [ ] 各机型上的权限弹窗、拒绝后跳系统设置的行为。
 - [ ] 连接真实设备后的 GATT 服务发现列表、属性位与「读取」结果是否与 nRF Connect 一致。
+- [ ] 对可写特征写入 1–512 字节后，设备侧行为与读回值是否符合预期，写失败时是否只显示真实状态码。
 - [ ] 横屏、大屏、折叠屏的 Edge-to-edge 与列表布局表现。
 - [ ] WorkManager 在网络恢复后自动推送、断网连续失败进入纯本地模式。
 - [ ] 首启三步引导在真机上的系统权限弹窗顺序（Android 11 / 12 / 13+），以及拒绝后「仅本机可用」降级页与设置回跳。
@@ -818,7 +820,7 @@ GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519_github_platojobs_platojobsdemacbook-ai
 
 - **同步契约已在 fixture 后端验证**：`scripts/e2e-contract.sh` 跑通匿名登录、push、changes、幂等重放、LWW 冲突、401、跨用户 404，以及配对码生成/重新生成失效/claim/404 文案/导出分页/注销后 token 失效；生产存储、正式域名与真机 WorkManager 仍需后续验证。本地没有 Go 服务时同步会失败并降级，不影响本地功能。
 - 匿名 token 使用 `EncryptedSharedPreferences`（Keystore 包装）；该 API 已被 AndroidX 标记为 deprecated，但当前功能可用，后续可平滑替换为自实现 Keystore 封装。
-- 未实现真实 OTA 与 GATT 写入；服务发现与可读特征读取已按实况实现（v0.32.27），但不提供任意写入。
+- 未实现真实 OTA；GATT 服务发现、读取与确认后写入已按实况实现（v0.32.27–v0.32.28），写入仅限标准 WRITE / WRITE_NO_RESPONSE 属性，不提供自定义通道或固件传输。
 - 产品 / 市场 / 设备详情依赖同一可配置 Base URL，本地后端未启动时显示真实错误空状态。
 
 ---

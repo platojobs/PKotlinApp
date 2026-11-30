@@ -1,5 +1,6 @@
 package com.platojobs.pkotlinapp.domain.ble
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -80,5 +81,48 @@ class GattTopologyTest {
     fun `hex is uppercase space separated and empty for empty bytes`() {
         assertEquals("0A FF 00", GattTopology.hex(byteArrayOf(0x0A, 0xFF.toByte(), 0x00)))
         assertEquals("", GattTopology.hex(ByteArray(0)))
+    }
+
+    @Test
+    fun `parse hex accepts spaces commas and 0x prefixes`() {
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0xFF.toByte()),
+            GattTopology.parseHex("0A FF"),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0xFF.toByte()),
+            GattTopology.parseHex("0aff"),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0x0F),
+            GattTopology.parseHex("0x0A, 0x0F"),
+        )
+    }
+
+    @Test
+    fun `parse hex rejects empty odd invalid and oversized input`() {
+        assertNull(GattTopology.parseHex(""))
+        assertNull(GattTopology.parseHex("   "))
+        assertNull(GattTopology.parseHex("A"))
+        assertNull(GattTopology.parseHex("0A 0"))
+        assertNull(GattTopology.parseHex("GG"))
+        assertNull(GattTopology.parseHex("AA".repeat(GattTopology.MAX_WRITE_BYTES + 1)))
+    }
+
+    @Test
+    fun `writable flags follow write properties`() {
+        val withResponse = GattTopology.service("180d", listOf("2a39" to 0x08))
+            .characteristics.single()
+        assertTrue(withResponse.writable)
+        assertTrue(withResponse.writableWithResponse)
+
+        val withoutResponse = GattTopology.service("180d", listOf("2a39" to 0x04))
+            .characteristics.single()
+        assertTrue(withoutResponse.writable)
+        assertFalse(withoutResponse.writableWithResponse)
+
+        val notifyOnly = GattTopology.service("180d", listOf("2a37" to 0x10))
+            .characteristics.single()
+        assertFalse(notifyOnly.writable)
     }
 }

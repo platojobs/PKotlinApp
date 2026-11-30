@@ -10,6 +10,7 @@ import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionManager
 import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicValue
 import com.platojobs.pkotlinapp.domain.ble.GattServiceInfo
+import com.platojobs.pkotlinapp.domain.ble.GattWriteResult
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
 import com.platojobs.pkotlinapp.data.ble.RssiReadState
 import com.platojobs.pkotlinapp.data.collection.CollectionSession
@@ -115,6 +116,14 @@ sealed interface UnbindState {
 
     data class Error(val message: String) : UnbindState
 }
+
+/** 实况 GATT 卡片的一次性快照：连接态、拓扑、读取与写入结果。 */
+data class LiveGattUi(
+    val connection: BleConnectionState,
+    val services: List<GattServiceInfo>,
+    val reads: Map<String, GattCharacteristicValue>,
+    val writes: Map<String, GattWriteResult>,
+)
 
 class DeviceDetailViewModel(
     private val mac: String,
@@ -249,6 +258,29 @@ class DeviceDetailViewModel(
     /** 各特征最近一次读取的原始字节；键为归一化 UUID。 */
     val characteristicReads: StateFlow<Map<String, GattCharacteristicValue>> =
         bleConnectionManager.characteristicReads
+
+    /** 各特征最近一次写入的结果；键为归一化 UUID。 */
+    val characteristicWrites: StateFlow<Map<String, GattWriteResult>> =
+        bleConnectionManager.characteristicWrites
+
+    /** 实况服务卡片的单一口径状态，避免 Activity 端多处 combine 不一致。 */
+    val liveGatt: StateFlow<LiveGattUi> = combine(
+        connectionState,
+        gattServices,
+        characteristicReads,
+        characteristicWrites,
+    ) { connection, services, reads, writes ->
+        LiveGattUi(connection, services, reads, writes)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        LiveGattUi(
+            connectionState.value,
+            gattServices.value,
+            characteristicReads.value,
+            characteristicWrites.value,
+        ),
+    )
 
     /** 后台采集开关（持久化）；采集状态来自全局会话。 */
     private val _backgroundCollection = MutableStateFlow(settings.backgroundCollectionEnabled)
@@ -510,6 +542,10 @@ class DeviceDetailViewModel(
 
     /** 读取一个可读特征；未连接或该特征不可读时返回 false。 */
     fun readCharacteristic(uuid: String): Boolean = bleConnectionManager.readCharacteristic(uuid)
+
+    /** 写入原始字节；未连接、不可写或超出单次上限时返回 false。 */
+    fun writeCharacteristic(uuid: String, payload: ByteArray): Boolean =
+        bleConnectionManager.writeCharacteristic(uuid, payload)
 
     fun loadInfo() {
         if (_info.value is InfoState.Loading) return

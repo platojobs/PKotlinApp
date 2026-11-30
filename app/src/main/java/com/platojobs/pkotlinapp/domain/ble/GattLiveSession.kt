@@ -26,6 +26,22 @@ sealed interface GattReadDisplay {
     data class Failed(val status: Int) : GattReadDisplay
 }
 
+/** 一次 GATT 特征写入的结果；失败只保留状态码，不保留写入内容。 */
+data class GattWriteResult(
+    val status: Int,
+    val byteCount: Int,
+    val updatedAt: Long,
+) {
+    val success: Boolean get() = status == GATT_SUCCESS
+}
+
+/** 写入结果的展示语义；失败永远映射为 [Failed]。 */
+sealed interface GattWriteDisplay {
+    data class Value(val byteCount: Int, val updatedAt: Long) : GattWriteDisplay
+
+    data class Failed(val status: Int) : GattWriteDisplay
+}
+
 /**
  * 当前连接的实况 GATT 会话（纯 Kotlin，可在 JVM 单测中注入构造）。
  *
@@ -40,6 +56,7 @@ class GattLiveSession {
         val deviceMac: String? = null,
         val services: List<GattServiceInfo> = emptyList(),
         val reads: Map<String, GattCharacteristicValue> = emptyMap(),
+        val writes: Map<String, GattWriteResult> = emptyMap(),
     )
 
     var snapshot: Snapshot = Snapshot()
@@ -67,6 +84,17 @@ class GattLiveSession {
         )
     }
 
+    fun onWrite(uuid: String, byteCount: Int, status: Int, now: Long) {
+        val entry = GattWriteResult(
+            status = status,
+            byteCount = if (status == GATT_SUCCESS) byteCount else 0,
+            updatedAt = now,
+        )
+        snapshot = snapshot.copy(
+            writes = snapshot.writes + (GattTopology.normalize(uuid) to entry),
+        )
+    }
+
     fun onDisconnected() {
         snapshot = Snapshot()
     }
@@ -86,6 +114,12 @@ class GattLiveSession {
             value == null -> null
             value.success -> GattReadDisplay.Value(value.hex, value.size, value.updatedAt)
             else -> GattReadDisplay.Failed(value.status)
+        }
+
+        fun writeDisplay(value: GattWriteResult?): GattWriteDisplay? = when {
+            value == null -> null
+            value.success -> GattWriteDisplay.Value(value.byteCount, value.updatedAt)
+            else -> GattWriteDisplay.Failed(value.status)
         }
     }
 }

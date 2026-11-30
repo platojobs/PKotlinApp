@@ -108,4 +108,53 @@ class GattLiveSessionTest {
     fun `no read yet has no display`() {
         assertNull(GattLiveSession.readDisplay(null))
     }
+
+    @Test
+    fun `successful write keeps byte count`() {
+        val session = GattLiveSession()
+        session.onServicesDiscovered("AA:BB", listOf(heartRate))
+
+        session.onWrite("2A39", byteCount = 2, status = GATT_SUCCESS, now = 7L)
+
+        val result = session.snapshot.writes.getValue("2a39")
+        assertTrue(result.success)
+        assertEquals(2, result.byteCount)
+        assertEquals(
+            GattWriteDisplay.Value(2, 7L),
+            GattLiveSession.writeDisplay(result),
+        )
+    }
+
+    @Test
+    fun `failed write overwrites previous success and drops byte count`() {
+        val session = GattLiveSession()
+        session.onServicesDiscovered("AA:BB", listOf(heartRate))
+        session.onWrite("2a39", byteCount = 2, status = GATT_SUCCESS, now = 1L)
+
+        session.onWrite("2a39", byteCount = 2, status = 133, now = 2L)
+
+        val result = session.snapshot.writes.getValue("2a39")
+        assertFalse(result.success)
+        assertEquals(133, result.status)
+        assertEquals(0, result.byteCount)
+
+        val display = GattLiveSession.writeDisplay(result)
+        assertTrue(display is GattWriteDisplay.Failed)
+        assertEquals(133, (display as GattWriteDisplay.Failed).status)
+        assertNull(GattLiveSession.writeDisplay(null))
+    }
+
+    @Test
+    fun `disconnect and device switch clear write results`() {
+        val session = GattLiveSession()
+        session.onServicesDiscovered("AA:BB", listOf(heartRate))
+        session.onWrite("2a39", byteCount = 1, status = GATT_SUCCESS, now = 1L)
+
+        session.onServicesDiscovered("CC:DD", listOf(battery))
+        assertTrue(session.snapshot.writes.isEmpty())
+
+        session.onWrite("2a19", byteCount = 1, status = GATT_SUCCESS, now = 2L)
+        session.onDisconnected()
+        assertEquals(GattLiveSession.Snapshot(), session.snapshot)
+    }
 }

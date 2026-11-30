@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -36,10 +37,11 @@ import com.google.android.material.snackbar.Snackbar
 import com.platojobs.pkotlinapp.PKotlinApplication
 import com.platojobs.pkotlinapp.R
 import com.platojobs.pkotlinapp.data.ble.BleConnectionState
-import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicValue
+import com.platojobs.pkotlinapp.domain.ble.GattCharacteristicInfo
 import com.platojobs.pkotlinapp.domain.ble.GattLiveSession
 import com.platojobs.pkotlinapp.domain.ble.GattReadDisplay
 import com.platojobs.pkotlinapp.domain.ble.GattServicesState
+import com.platojobs.pkotlinapp.domain.ble.GattWriteDisplay
 import com.platojobs.pkotlinapp.data.ble.RssiReadState
 import com.platojobs.pkotlinapp.data.collection.CollectionLauncher
 import com.platojobs.pkotlinapp.data.collection.CollectionStatus
@@ -221,15 +223,7 @@ class DeviceDetailActivity : AppCompatActivity() {
                     viewModel.connectionState.collect { state -> renderConnection(state) }
                 }
                 launch {
-                    combine(
-                        viewModel.connectionState,
-                        viewModel.gattServices,
-                        viewModel.characteristicReads,
-                    ) { connection, services, reads ->
-                        Triple(connection, services, reads)
-                    }.collect { (connection, services, reads) ->
-                        renderGattServices(connection, services, reads)
-                    }
+                    viewModel.liveGatt.collect { live -> renderGattServices(live) }
                 }
                 launch {
                     viewModel.rssi.collect { rssiValue -> renderRssi(rssiValue) }
@@ -952,16 +946,12 @@ class DeviceDetailActivity : AppCompatActivity() {
 
     /**
      * 实况 GATT 服务：只展示系统服务发现返回的拓扑，未连接时不展示任何静态元数据。
-     * 可读特征提供「读取」，结果以原始十六进制呈现，不做二次语义解读。
+     * 可读/可写特征分别提供「读取」「写入」，结果都保留真实状态码。
      */
-    private fun renderGattServices(
-        connection: BleConnectionState,
-        services: List<GattServiceInfo>,
-        reads: Map<String, GattCharacteristicValue>,
-    ) {
+    private fun renderGattServices(live: LiveGattUi) {
         binding.gattServicesList.removeAllViews()
-        val connected = connection is BleConnectionState.Connected
-        when (GattLiveSession.servicesState(connected, services)) {
+        val connected = live.connection is BleConnectionState.Connected
+        when (GattLiveSession.servicesState(connected, live.services)) {
             GattServicesState.DISCONNECTED -> {
                 binding.gattServicesHint.visibility = View.VISIBLE
                 binding.gattServicesHint.text = getString(R.string.detail_gatt_services_hint)
@@ -974,17 +964,14 @@ class DeviceDetailActivity : AppCompatActivity() {
 
             GattServicesState.READY -> {
                 binding.gattServicesHint.visibility = View.GONE
-                services.forEach { service ->
-                    binding.gattServicesList.addView(serviceView(service, reads))
+                live.services.forEach { service ->
+                    binding.gattServicesList.addView(serviceView(service, live))
                 }
             }
         }
     }
 
-    private fun serviceView(
-        service: GattServiceInfo,
-        reads: Map<String, GattCharacteristicValue>,
-    ): View {
+    private fun serviceView(service: GattServiceInfo, live: LiveGattUi): View {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
@@ -1030,35 +1017,105 @@ class DeviceDetailActivity : AppCompatActivity() {
             )
             if (characteristic.readable) {
                 row.addView(
-                    MaterialButton(
-                        this,
-                        null,
-                        com.google.android.material.R.attr.materialButtonOutlinedStyle,
-                    ).apply {
-                        text = getString(R.string.detail_gatt_read)
-                        minHeight = resources.getDimensionPixelSize(R.dimen.touch_min)
-                        minWidth = 0
-                        setOnClickListener {
-                            if (!viewModel.readCharacteristic(characteristic.uuid)) {
-                                Toast.makeText(
-                                    this@DeviceDetailActivity,
-                                    R.string.detail_gatt_read_unavailable,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
+                    actionButton(R.string.detail_gatt_read) {
+                        if (!viewModel.readCharacteristic(characteristic.uuid)) {
+                            Toast.makeText(
+                                this@DeviceDetailActivity,
+                                R.string.detail_gatt_read_unavailable,
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
+                    },
+                )
+            }
+            if (characteristic.writable) {
+                row.addView(
+                    actionButton(R.string.detail_gatt_write) {
+                        showWriteDialog(characteristic)
                     },
                 )
             }
             container.addView(row)
 
-            val value = reads[GattTopology.normalize(characteristic.uuid)]
-            val display = GattLiveSession.readDisplay(value)
-            if (display != null) {
-                container.addView(readValueView(display))
+            val readDisplay = GattLiveSession.readDisplay(
+                live.reads[GattTopology.normalize(characteristic.uuid)],
+            )
+            if (readDisplay != null) {
+                container.addView(readValueView(readDisplay))
+            }
+            val writeDisplay = GattLiveSession.writeDisplay(
+                live.writes[GattTopology.normalize(characteristic.uuid)],
+            )
+            if (writeDisplay != null) {
+                container.addView(writeValueView(writeDisplay))
             }
         }
         return container
+    }
+
+    private fun actionButton(textRes: Int, onClick: () -> Unit): MaterialButton =
+        MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle,
+        ).apply {
+            setText(textRes)
+            minHeight = resources.getDimensionPixelSize(R.dimen.touch_min)
+            minWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(4) }
+            setOnClickListener { onClick() }
+        }
+
+    /** 写入前必须由用户确认字节内容；这里只做格式校验，非法输入不触发任何 BLE 操作。 */
+    private fun showWriteDialog(characteristic: GattCharacteristicInfo) {
+        val input = EditText(this).apply {
+            hint = getString(R.string.detail_gatt_write_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+        }
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(
+                input,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.detail_gatt_write_title)
+            .setMessage(
+                getString(
+                    R.string.detail_gatt_write_message,
+                    characteristic.name.ifBlank {
+                        getString(R.string.detail_gatt_character_unknown)
+                    },
+                    displayUuid(characteristic.uuid),
+                ),
+            )
+            .setView(wrapper)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.detail_gatt_write) { _, _ ->
+                val payload = GattTopology.parseHex(input.text.toString())
+                when {
+                    payload == null -> Toast.makeText(
+                        this,
+                        R.string.detail_gatt_write_invalid,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+
+                    !viewModel.writeCharacteristic(characteristic.uuid, payload) -> Toast.makeText(
+                        this,
+                        R.string.detail_gatt_write_unavailable,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            .show()
     }
 
     /** 失败只显示状态码，不显示任何字节。 */
@@ -1073,6 +1130,25 @@ class DeviceDetailActivity : AppCompatActivity() {
 
             is GattReadDisplay.Failed -> getString(
                 R.string.detail_gatt_read_failed,
+                display.status,
+            )
+        }
+        setTextAppearance(R.style.TextAppearance_App_Caption)
+        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+        isSingleLine = false
+    }
+
+    /** 写入失败只显示状态码，字节数归零，不展示用户输入的内容。 */
+    private fun writeValueView(display: GattWriteDisplay): TextView = TextView(this).apply {
+        text = when (display) {
+            is GattWriteDisplay.Value -> getString(
+                R.string.detail_gatt_write_ok,
+                display.byteCount,
+                TimeFormat.relative(this@DeviceDetailActivity, display.updatedAt),
+            )
+
+            is GattWriteDisplay.Failed -> getString(
+                R.string.detail_gatt_write_failed,
                 display.status,
             )
         }
